@@ -171,8 +171,10 @@ jobs:
           path: artifacts
           merge-multiple: true
       - name: Render release notes
+        id: notes
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           sed "s/{version}/$VERSION/g" packaging/release-notes.md > release-notes.md
           if grep -q '{version}' release-notes.md; then
             echo "release notes still contain {version} after rendering" >&2
@@ -180,12 +182,16 @@ jobs:
           fi
       - uses: softprops/action-gh-release@v2
         with:
+          # Asset order matches the Get Belay section in the
+          # release notes: installer first, terminal binaries last.
+          # Listed explicitly, no globs: the release page shows
+          # assets in upload order, and globs do not guarantee it.
           files: |
-            artifacts/belay.exe
+            artifacts/Belay-Setup-${{ steps.notes.outputs.version }}.exe
             artifacts/Belay-macos.dmg
+            artifacts/belay_${{ steps.notes.outputs.version }}_amd64.deb
+            artifacts/Belay-${{ steps.notes.outputs.version }}-x86_64.AppImage
+            artifacts/belay.exe
             artifacts/belay-linux
-            artifacts/Belay-Setup-*.exe
-            artifacts/belay_*_amd64.deb
-            artifacts/Belay-*-x86_64.AppImage
           body_path: release-notes.md
           generate_release_notes: true

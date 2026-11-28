@@ -121,6 +121,29 @@ class TestReleaseWorkflow(unittest.TestCase):
         self.assertIn("Belay-", files)
         self.assertIn("-x86_64.AppImage", files)
 
+    def test_release_job_uploads_assets_in_get_belay_order(self):
+        # The release page shows assets in upload order, so the
+        # files list must match the Get Belay section in the
+        # release notes: installer first, terminal binaries last.
+        # No globs: glob expansion does not guarantee the order.
+        workflow = self._workflow()
+        release = workflow["jobs"]["release"]
+        steps = release["steps"]
+        files = ""
+        for step in steps:
+            files += str(step.get("with", {}).get("files", ""))
+        self.assertNotIn("*", files)
+        order = [
+            "Belay-Setup-",
+            "Belay-macos.dmg",
+            "_amd64.deb",
+            "-x86_64.AppImage",
+            "belay.exe",
+            "belay-linux",
+        ]
+        positions = [files.index(marker) for marker in order]
+        self.assertEqual(positions, sorted(positions))
+
     def test_build_job_builds_the_installers(self):
         # 0.18.3: Inno Setup on Windows, dpkg-deb and appimagetool
         # on Ubuntu. The macOS DMG is unchanged.
