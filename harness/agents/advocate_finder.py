@@ -23,9 +23,7 @@ class AdvocateFinderAgent(Agent):
     Slack, who would make a good reference, and any champion already
     known from the account data. For each champion it assesses
     influence from observable signals (who listens to them, defended
-    spend, budget control), never assumed, and flags whether a known
-    champion has gone quiet, naming the successor and what they care
-    about if one is known.
+    spend, budget control), never assumed.
     """
 
     name = "advocate-finder"
@@ -85,11 +83,9 @@ class AdvocateFinderAgent(Agent):
             "Find advocates in account %r. Cover: who uses the product "
             "most, who praises it in Slack, who would make a good "
             "reference, any champion already known from the account "
-            "data, how much influence each champion carries (who "
+            "data, and how much influence each champion carries (who "
             "listens to them, have they defended spend, do they "
-            "control budget), and whether a known champion has gone "
-            "quiet, naming the successor and what they care about if "
-            "one is known."
+            "control budget)."
             % account,
         )
         system = (

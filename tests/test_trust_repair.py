@@ -43,6 +43,19 @@ from harness.router import Router
 TODAY = date(2026, 11, 20)  # a Friday; pinned so due dates are stable
 
 
+class _RecordingLLM:
+    """StubLLM that records every prompt it was given, so a test can
+    assert what the model was (or was not) asked."""
+
+    def __init__(self):
+        self.prompts: list[str] = []
+        self._stub = StubLLM()
+
+    def complete(self, prompt, system=None, model=None):
+        self.prompts.append(prompt)
+        return self._stub.complete(prompt, system=system, model=model)
+
+
 def _stub_registry() -> ToolRegistry:
     """Registry wired to the stub connector tools (no creds needed)."""
     config = Config.from_env()
@@ -565,6 +578,57 @@ class TestTrustRepairEndToEnd(unittest.TestCase):
             self.assertIn("Recovery plan:", draft.text)
         finally:
             os.unlink(csv_path)
+
+    def test_unknown_hit_skips_the_model_call(self):
+        # The model cannot plan a recovery for a failure that did not
+        # happen: with no trust hit named the draft is a harness-written
+        # note, no model call, the escalation-manager status-branch
+        # pattern.
+        csv_path = _clean_csv_path()
+        try:
+            registry = _csv_only_registry(csv_path)
+            llm = _RecordingLLM()
+            agent = AGENTS["trust-repair"]
+            draft = agent.run(
+                {"account": "Quiet Co"}, registry, llm, self.budget
+            )
+            self.assertEqual(llm.prompts, [])
+            self.assertIn(
+                "No trust recovery plan for Quiet Co: no trust hit named",
+                draft.text,
+            )
+            self.assertIn("Recovery plan:", draft.text)
+            # Every item passes except the links item: the CSV-only
+            # registry yields no source links, the same as the old
+            # model-called path for this clean account. A failed proof
+            # item is a flag for the reviewer, not a block.
+            by_label = {p["label"]: p for p in draft.proof}
+            self.assertTrue(by_label["Says no trust hit was named"]["passed"])
+            self.assertTrue(by_label["Names the trust hit"]["passed"])
+            self.assertTrue(by_label["Gives the recovery plan"]["passed"])
+            self.assertFalse(by_label["Draft carries source links"]["passed"])
+            self.assertIn(
+                "no source links were gathered",
+                by_label["Draft carries source links"]["detail"],
+            )
+        finally:
+            os.unlink(csv_path)
+
+    def test_task_asks_for_cadence_and_proof(self):
+        # The proof checklist checks for a follow-up cadence and the
+        # proof the customer will see, so the task must ask the model
+        # for them; the appended block alone is not the check.
+        llm = _RecordingLLM()
+        agent = AGENTS["trust-repair"]
+        draft = agent.run(
+            {"account": "Acme Corp"}, self.registry, llm, self.budget
+        )
+        self.assertEqual(len(llm.prompts), 1)
+        self.assertIn("follow-up cadence", llm.prompts[0])
+        self.assertIn("proof the customer will see", llm.prompts[0])
+        self.assertIn("Follow-up cadence", draft.text)
+        self.assertIn("Proof the customer will see", draft.text)
+        self.assertTrue(draft.proof_passed)
 
     def test_composed_from_prior_drafts(self):
         path = _temp_queue_path()

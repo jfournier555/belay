@@ -253,6 +253,13 @@ class AdoptionGapsAgent(Agent):
         gaps = _adoption_gaps(usage, account_record)
         ranked = _rank_adoption_gaps(gaps)
         usage_summary = _adoption_usage_summary(job, usage, account_record)
+        # The model is asked to cover what the usage data shows, so the
+        # usage data goes in its context, not just in the block appended
+        # after the call: the summary plus what is still missing.
+        usage_text = usage_summary
+        if missing:
+            usage_text += " Missing usage data: " + "; ".join(missing) + "."
+        context["usage"] = usage_text
         prompt = _build_prompt(
             self.name,
             context,

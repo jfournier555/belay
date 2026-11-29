@@ -498,12 +498,58 @@ class TrustRepairAgent(Agent):
         if memory_text:
             context["memory"] = memory_text
         block = _trust_repair_block(hit, impact, steps, missed, gaps)
+        if hit["kind"] == "unknown":
+            # No trust hit named anywhere: no model call. The model
+            # cannot plan a recovery for a failure that did not happen,
+            # so the draft is a harness-written note naming the gap,
+            # the escalation-manager status-branch pattern. The block
+            # below it still carries the gaps.
+            prompt = ""
+            text = (
+                "No trust recovery plan for %s: no trust hit named in "
+                "the job, the escalation store, the risk signals, or "
+                "prior commitments. Name the incident (outage, bad "
+                "escalation, or missed promise) to build a recovery "
+                "plan." % account
+            )
+            text = text + "\n\n" + block
+            checklist = list(self.proof_checklist)
+            checklist += [
+                ProofItem(
+                    "Says no trust hit was named",
+                    keywords=["no trust hit named"],
+                ),
+            ]
+            if composed:
+                text += (
+                    "\n\nComposed from prior drafts: %s."
+                    % ", ".join(composed_agents)
+                )
+                checklist += [
+                    ProofItem(
+                        "Composed from prior agent drafts",
+                        keywords=["composed from prior"],
+                    )
+                ]
+            return self._finish(
+                Draft(
+                    text=text,
+                    agent=self.name,
+                    job=job,
+                    sources=sources,
+                    links=links,
+                    tokens_estimate=estimate_tokens(prompt)
+                    + estimate_tokens(text),
+                ),
+                checklist=checklist,
+            )
         prompt = _build_prompt(
             self.name,
             context,
             "Draft a trust recovery plan for account %r (trust hit: %s). "
             "Cover: what happened, the impact on relationships and "
-            "renewals, and the recovery. Use only the context below. "
+            "renewals, the recovery, the follow-up cadence, and the "
+            "proof the customer will see. Use only the context below. "
             "Never invent an incident, an owner, or a date the context "
             "does not support; say unknown where the records do not say. "
             "The harness appends the recovery plan."

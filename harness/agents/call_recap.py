@@ -656,6 +656,49 @@ class CallRecapAndCommitmentsAgent(Agent):
         if not (results.get("gmail_search_messages") or {}).get("matches"):
             gaps.append("No follow-up email thread found for this account.")
         block = _call_recap_block(call, open_commitments, closed, gaps)
+        if not call.get("title"):
+            # No call found: no model call. The model cannot recap a
+            # call that does not exist, so the draft is a harness-written
+            # note, the escalation-manager status-branch pattern. The
+            # block below it still carries the gaps.
+            prompt = ""
+            text = (
+                "No call recap for %s: no calls or recordings found "
+                "for this account in the last 30 days. Supply a "
+                "call_id or recording_id in the job, or check the "
+                "Gong/Zoom connection." % account
+            )
+            text = text + "\n\n" + block
+            checklist = list(self.proof_checklist)
+            checklist += [
+                ProofItem(
+                    "Says no calls were found",
+                    keywords=["no calls or recordings found"],
+                ),
+            ]
+            if composed:
+                text += (
+                    "\n\nComposed from prior drafts: %s."
+                    % ", ".join(composed_agents)
+                )
+                checklist += [
+                    ProofItem(
+                        "Composed from prior agent drafts",
+                        keywords=["composed from prior"],
+                    )
+                ]
+            return self._finish(
+                Draft(
+                    text=text,
+                    agent=self.name,
+                    job=job,
+                    sources=sources,
+                    links=links,
+                    tokens_estimate=estimate_tokens(prompt)
+                    + estimate_tokens(text),
+                ),
+                checklist=checklist,
+            )
         prompt = _build_prompt(
             self.name,
             context,

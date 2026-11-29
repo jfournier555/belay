@@ -33,6 +33,19 @@ from harness.llm import StubLLM
 from harness.router import Router
 
 
+class _RecordingLLM:
+    """StubLLM that records every prompt it was given, so a test can
+    assert what the model was (or was not) asked."""
+
+    def __init__(self):
+        self.prompts: list[str] = []
+        self._stub = StubLLM()
+
+    def complete(self, prompt, system=None, model=None):
+        self.prompts.append(prompt)
+        return self._stub.complete(prompt, system=system, model=model)
+
+
 def _stub_registry() -> ToolRegistry:
     """Registry wired to the stub connector tools (no creds needed)."""
     config = Config.from_env()
@@ -449,6 +462,51 @@ class TestAdoptionGapsRuns(unittest.TestCase):
         self.assertIn("$48,000 at stake", draft.text)
         self.assertIn("SSO", draft.text)
         self.assertIn("Support", draft.text)
+        self.assertTrue(all(p["passed"] for p in draft.proof))
+
+    def test_model_sees_the_usage_data_it_is_asked_to_cover(self):
+        # The task asks for "what the usage data shows", so the usage
+        # summary and the missing list must be in the model's context,
+        # not only in the block appended after the call.
+        llm = _RecordingLLM()
+        agent = AGENTS["adoption-gaps"]
+        draft = agent.run(
+            {
+                "account": "Acme Corp",
+                "usage": {
+                    "seats_purchased": 200,
+                    "seats_active": 120,
+                    "features": [
+                        {"name": "SSO", "entitled": True, "used": False},
+                    ],
+                    "teams": [
+                        {"name": "Support", "onboarded": False,
+                         "headcount": 40},
+                    ],
+                },
+            },
+            self.registry,
+            llm,
+            self.budget,
+        )
+        self.assertEqual(len(llm.prompts), 1)
+        self.assertIn("120 of 200 seats active", llm.prompts[0])
+        self.assertIn("80 unused seats", draft.text)
+        self.assertTrue(all(p["passed"] for p in draft.proof))
+
+    def test_model_sees_the_missing_list_when_no_usage_supplied(self):
+        llm = _RecordingLLM()
+        agent = AGENTS["adoption-gaps"]
+        draft = agent.run(
+            {"account": "Acme Corp"},
+            self.registry,
+            llm,
+            self.budget,
+        )
+        self.assertEqual(len(llm.prompts), 1)
+        self.assertIn("No job usage supplied.", llm.prompts[0])
+        self.assertIn("Missing usage data", llm.prompts[0])
+        self.assertIn("Seat counts", llm.prompts[0])
         self.assertTrue(all(p["passed"] for p in draft.proof))
 
     def test_csv_demo_runs_and_flags_org_coverage(self):

@@ -46,6 +46,19 @@ from harness.router import Router
 CALL_DATE = date(2026, 11, 13)  # a Friday; the stub QBR prep call date
 
 
+class _RecordingLLM:
+    """StubLLM that records every prompt it was given, so a test can
+    assert what the model was (or was not) asked."""
+
+    def __init__(self):
+        self.prompts: list[str] = []
+        self._stub = StubLLM()
+
+    def complete(self, prompt, system=None, model=None):
+        self.prompts.append(prompt)
+        return self._stub.complete(prompt, system=system, model=model)
+
+
 def _stub_registry() -> ToolRegistry:
     """Registry wired to the stub connector tools (no creds needed)."""
     config = Config.from_env()
@@ -823,6 +836,31 @@ class TestCallRecapRuns(unittest.TestCase):
         self.assertIn("call: none found", draft.text)
         self.assertIn("No calls or recordings found", draft.text)
         self.assertIn("No commitments found in this call's material.", draft.text)
+        self.assertTrue(all(p["passed"] for p in draft.proof))
+
+    def test_no_calls_skips_the_model_call(self):
+        # The model cannot recap a call that does not exist: with no
+        # call found the draft is a harness-written note, no model
+        # call, the escalation-manager status-branch pattern.
+        config = Config.from_env()
+        config.stub_mode = True
+        registry = ToolRegistry()
+        for tool in salesforce_tools(config):
+            registry.register(tool)
+        llm = _RecordingLLM()
+        agent = AGENTS["call-recap-and-commitments"]
+        draft = agent.run(
+            {"account": "Acme Corp"},
+            registry,
+            llm,
+            self.budget,
+        )
+        self.assertEqual(llm.prompts, [])
+        self.assertIn(
+            "No call recap for Acme Corp: no calls or recordings found",
+            draft.text,
+        )
+        self.assertIn("call: none found", draft.text)
         self.assertTrue(all(p["passed"] for p in draft.proof))
 
     def test_composed_path_carries_commitments_over(self):
