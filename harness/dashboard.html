@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="belay-token" content="__BELAY_TOKEN__">
 <title>Belay dashboard</title>
 <link rel="icon" href="/belay-icon.png" type="image/png">
 <style>
@@ -402,6 +403,13 @@ document.querySelectorAll("#nav button").forEach(function (btn) {
   });
 });
 async function api(path, opts) {
+  // Every state-changing call goes through here, and every one
+  // carries the per-launch token the server injected into this
+  // page. A foreign page cannot read the token, so it cannot forge
+  // a call even though it can reach the loopback server.
+  var token = (document.querySelector('meta[name="belay-token"]') || {}).content || "";
+  opts = opts || {};
+  opts.headers = Object.assign({}, opts.headers, { "X-Belay-Token": token });
   const res = await fetch(path, opts);
   if (!res.ok) {
     var detail = "";

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import itertools
 import platform
+import re
 import shutil
 import subprocess
 import threading
@@ -45,18 +46,36 @@ _COMMAND_TIMEOUT = 1800
 _START_WAIT_ATTEMPTS = 30
 
 
-def _default_run(cmd: str):
-    """Run one install/pull command through the shell. Shell is
-    required: the commands include a pipe (the Linux install script)
-    and Windows %TEMP% expansion. Output is captured, never printed:
-    the job keeps the last few lines for the status view."""
-    return subprocess.run(
-        cmd,
-        shell=True,
-        capture_output=True,
-        text=True,
-        timeout=_COMMAND_TIMEOUT,
-    )
+# A model name, as Ollama spells it: letters, digits, dots, dashes,
+# colons, and slashes only (llama3.1:8b, qwen2.5:14b,
+# namespace/model:tag). No whitespace, no shell metacharacters: the
+# name comes from the dashboard request body, and it must never
+# reach a shell. Enforced in start_pull before the command is built.
+_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-/:]*$")
+
+
+def _display_cmd(cmd) -> str:
+    """One command, as the job log shows it: a string as-is, a list
+    joined with spaces."""
+    return " ".join(cmd) if isinstance(cmd, list) else cmd
+
+
+def _default_run(cmd):
+    """Run one install/pull command. A string runs through the shell:
+    the install commands include a pipe (the Linux install script)
+    and Windows %TEMP% expansion, and they are fixed strings from
+    _ollama_install_commands, never user input. A list runs directly,
+    with no shell: the model pull is an argument list, so the model
+    name never passes through a shell. Output is captured, never
+    printed: the job keeps the last few lines for the status view."""
+    kwargs = {
+        "capture_output": True,
+        "text": True,
+        "timeout": _COMMAND_TIMEOUT,
+    }
+    if isinstance(cmd, list):
+        return subprocess.run(cmd, shell=False, **kwargs)
+    return subprocess.run(cmd, shell=True, **kwargs)
 
 
 class OllamaJob:
@@ -96,12 +115,12 @@ class OllamaJob:
     def _run(self) -> None:
         self.status = "running"
         for cmd in self.commands:
-            self.lines.append("Running: %s" % cmd)
+            self.lines.append("Running: %s" % _display_cmd(cmd))
             try:
                 result = self._run_fn(cmd)
             except Exception as exc:  # noqa: BLE001 - reported, never a stack trace
                 self.status = "failed"
-                self.error = "Could not run %s: %s" % (cmd, exc)
+                self.error = "Could not run %s: %s" % (_display_cmd(cmd), exc)
                 return
             self.returncode = getattr(result, "returncode", None)
             output = (
@@ -113,9 +132,12 @@ class OllamaJob:
             self.lines.extend(tail[-5:])
             if self.returncode != 0:
                 self.status = "failed"
-                self.error = "%s failed (exit %s)." % (cmd, self.returncode)
+                self.error = "%s failed (exit %s)." % (
+                    _display_cmd(cmd),
+                    self.returncode,
+                )
                 return
-            self.lines.append("Finished: %s" % cmd)
+            self.lines.append("Finished: %s" % _display_cmd(cmd))
         if self._on_success is not None:
             # The success check (is Ollama up? is the model pulled?)
             # can fail the job after the commands ran: a clean
@@ -285,11 +307,19 @@ class OllamaSetup:
         """Pull the model as a background job: a 4.9 GB download for
         the default model, too long for an HTTP request. Raises
         ValueError when Ollama is not reachable: pulling needs the
-        server up first."""
+        server up first. The model name is validated against a
+        strict pattern before the command is built, and the pull
+        runs as an argument list, never through a shell: the name
+        comes from the dashboard request body."""
         active = self._active_job()
         if active is not None:
             return active
         model = (model or "").strip() or self.config.llm_model
+        if not _MODEL_NAME_RE.match(model):
+            raise ValueError(
+                "Invalid model name %r: use letters, digits, dots, "
+                "dashes, colons, and slashes only." % model
+            )
         if not self._reachable_fn(self._probe_url()):
             raise ValueError(
                 "Ollama is not reachable. Install or start it first."
@@ -297,7 +327,7 @@ class OllamaSetup:
         job = OllamaJob(
             job_id=uuid.uuid4().hex[:12],
             kind="pull",
-            commands=["ollama pull %s" % model],
+            commands=[["ollama", "pull", model]],
             run_fn=self._run_fn,
             on_success=lambda: self._verify_model_pulled(model),
         )

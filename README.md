@@ -1,6 +1,6 @@
 # Belay
 
-**A post sales AI harness.** Current version: **v0.18.6**, 22 agents, 10 connectors, 1054 tests green.
+**A post sales AI harness.** Current version: **v0.18.6**, 22 agents, 10 connectors, 1066 tests, all passing.
 
 ![Belay: AI that does the post-sales busywork. Red rock mountains at golden hour.](assets/belay-banner.jpg)
 
@@ -118,10 +118,12 @@ Missing credentials fall back to stub mode for that connector, so you can connec
 ```
 Job (free text or --agent + --account)
   -> Router (keyword first, small-model LLM only when ambiguous)
-  -> Specialist agent (1 of 15, all implemented: the original 8 in v0.7,
+  -> Specialist agent (1 of 22, all implemented: the original 8 in v0.7,
      value-finder in v0.9.0, salesforce-updater in v1.3.0, risk-watcher
      in v1.6.0, escalation-manager in v1.7.0, competitive-defense in
-     v1.8.0, stakeholder-mapper in v1.9.0, case-triage in v1.10.0)
+     v1.8.0, stakeholder-mapper in v1.9.0, case-triage in v1.10.0, and
+     the final 7 (adoption gaps, call recap, champion change,
+     churn post-mortem, EBR prep, handoff, trust repair) in v0.18.0)
   -> Tools (10 connectors, summary-first results)
   -> Draft
   -> Proof checklist (the agent self-checks "done" before queueing)
@@ -518,13 +520,20 @@ python -m harness.run dashboard
 # or: python -m harness.dashboard
 ```
 
-Then open http://127.0.0.1:8000. Local-only, localhost, no auth. Approve
+Then open http://127.0.0.1:8000. Local-only, localhost, protected by a
+per-launch request token: the server generates a random token when it
+starts, injects it into the page, and the page sends it back on every
+POST/DELETE, so a webpage open in the browser cannot forge a call.
+A request with a foreign Host or Origin header is rejected. The user
+never sees the token and never types it. Approve
 and reject buttons call the same approval queue the CLI uses.
 
 ## Architecture v1.x (all shipped)
 
 Architecture first, then agents. These shipped as minor releases before the
-agent candidates below.
+agent candidates below. Version note: the v1.0.0–v1.16.0 labels are when
+each piece shipped, under the numbering used before the reset to the
+current 0.18.x line; the pieces themselves are all shipped and current.
 
 | Piece | Target | What it will do |
 |---|---|---|

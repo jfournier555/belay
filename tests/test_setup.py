@@ -888,7 +888,10 @@ class TestDashboardFirstRun(unittest.TestCase):
         self.assertFalse(state["first_run"])
 
     def test_seed_endpoint(self):
-        client = TestClient(create_app(self.config))
+        app = create_app(self.config)
+        client = TestClient(
+            app, headers={"X-Belay-Token": app.state.csrf_token}
+        )
         response = client.post("/api/demo/seed")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "seeded")
@@ -905,6 +908,9 @@ class TestDashboardFirstRun(unittest.TestCase):
             draft="real draft",
             sources=[],
         )
-        client = TestClient(create_app(self.config))
+        app = create_app(self.config)
+        client = TestClient(
+            app, headers={"X-Belay-Token": app.state.csrf_token}
+        )
         response = client.post("/api/demo/seed")
         self.assertEqual(response.status_code, 409)

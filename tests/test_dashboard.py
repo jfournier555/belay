@@ -201,7 +201,10 @@ class TestDashboardApp(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = os.path.join(self.tmp.name, "approvals.json")
         self.queue = _sample_queue(self.path)
-        self.client = TestClient(create_app(Config(), self.queue))
+        self.app = create_app(Config(), self.queue)
+        self.client = TestClient(
+            self.app, headers={"X-Belay-Token": self.app.state.csrf_token}
+        )
 
     def tearDown(self):
         self.tmp.cleanup()

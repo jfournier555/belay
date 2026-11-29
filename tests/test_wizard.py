@@ -381,7 +381,9 @@ class WizardEndpointsTestCase(unittest.TestCase):
         defaults.update(overrides)
         wizard = OllamaSetup(self.config, **defaults)
         app = create_app(self.config, queue=self.queue, wizard=wizard)
-        return TestClient(app), wizard
+        return TestClient(
+            app, headers={"X-Belay-Token": app.state.csrf_token}
+        ), wizard
 
     def _wait_job(self, client, job_id, timeout=5.0):
         deadline = time.time() + timeout

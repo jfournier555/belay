@@ -139,7 +139,10 @@ class TestPromptEndpoint(unittest.TestCase):
         # Acme Corp is a known account (queue), so the prompt can name
         # it without a "for".
         _seed_queue(self.config.approvals_file, ["Acme Corp"])
-        self.client = TestClient(create_app(self.config))
+        self.app = create_app(self.config)
+        self.client = TestClient(
+            self.app, headers={"X-Belay-Token": self.app.state.csrf_token}
+        )
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -269,7 +272,10 @@ class TestCrossAccountAnswers(unittest.TestCase):
             stub_mode=True,
         )
         self.queue = _seed_queue(self.config.approvals_file, ["Acme Corp"])
-        self.client = TestClient(create_app(self.config))
+        self.app = create_app(self.config)
+        self.client = TestClient(
+            self.app, headers={"X-Belay-Token": self.app.state.csrf_token}
+        )
 
     def tearDown(self):
         self.tmp.cleanup()

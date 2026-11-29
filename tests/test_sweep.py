@@ -465,7 +465,10 @@ class TestSweepDashboard(unittest.TestCase):
         self.config = _config(self.tmp.name, self.csv_path)
         self.config.stub_mode = True
         self.queue = ApprovalQueue(self.config.approvals_file)
-        self.client = TestClient(create_app(self.config, self.queue))
+        self.app = create_app(self.config, self.queue)
+        self.client = TestClient(
+            self.app, headers={"X-Belay-Token": self.app.state.csrf_token}
+        )
 
     def tearDown(self):
         self.tmp.cleanup()

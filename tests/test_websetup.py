@@ -253,7 +253,10 @@ class TestSetupEndpoints(_EnvCleanCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.config = _temp_config(self.tmp.name)
-        self.client = TestClient(create_app(self.config))
+        self.app = create_app(self.config)
+        self.client = TestClient(
+            self.app, headers={"X-Belay-Token": self.app.state.csrf_token}
+        )
 
     def test_get_setup_masks_and_lists_connectors(self):
         res = self.client.get("/api/setup")

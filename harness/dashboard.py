@@ -12,11 +12,17 @@ Run it with:
 
     python -m harness.dashboard [--port 8000]
 
-Then open http://127.0.0.1:8000 in a browser. Local-only, no auth: it
+Then open http://127.0.0.1:8000 in a browser. Local-only: it
 binds to loopback and reads the same files the CLI uses
 (HARNESS_APPROVALS_FILE, HARNESS_MEMORY_FILE, HARNESS_SCHEDULES_FILE,
 HARNESS_ESCALATIONS_FILE, HARNESS_MCP_SERVERS_FILE, defaults in the
-working dir).
+working dir). Binding to loopback alone is not protection: any
+webpage open in the browser can send it requests. So every launch
+generates a random request token, held in memory only and injected
+into the served page, and the page's JS sends it back on every
+POST/DELETE; a request with a foreign Host or Origin header is
+rejected. The user never sees the token and never types it: the
+app still opens with a double-click and no setup.
 
 Approve, edit, and reject buttons call the same ApprovalQueue methods
 the CLI uses. Nothing writes back to Salesforce until a human
@@ -28,11 +34,13 @@ same queue.
 from __future__ import annotations
 
 import os
+import secrets
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from . import AGENTS, __version__
@@ -538,6 +546,31 @@ def _load_template() -> str:
         return f.read()
 
 
+# Hosts the dashboard may be reached at: the loopback interface in
+# all its spellings, plus "testserver", the FastAPI test client's
+# default host. "testserver" is never a real browser host, so it
+# cannot be used to reach a real server; it is here so the test
+# suite can use the test client without forging headers. Anything
+# else is a foreign host and is rejected by the middleware below.
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
+
+# The header the page's JS sends the per-launch token in.
+_TOKEN_HEADER = "x-belay-token"
+
+
+def _hostname_of(host: str | None) -> str | None:
+    """The hostname part of a Host header or an Origin's netloc,
+    with the port stripped. IPv6 loopback arrives as [::1] or
+    [::1]:8000; a plain hostname arrives with or without :port."""
+    if not host:
+        return None
+    host = host.strip()
+    if host.startswith("["):
+        end = host.find("]")
+        return host[1:end] if end != -1 else None
+    return host.rsplit(":", 1)[0] if ":" in host else host
+
+
 def create_app(
     config: Config | None = None,
     queue: ApprovalQueue | None = None,
@@ -558,6 +591,46 @@ def create_app(
     cfg = config or Config.from_env()
     wiz = wizard or OllamaSetup(cfg)
     app = FastAPI(title="Belay dashboard", version=__version__)
+
+    # Per-launch request token (v0.18.7): a random secret, held in
+    # memory only, never persisted and never shown to the user. The
+    # index endpoint injects it into the served page, and the page's
+    # JS sends it back on every state-changing request. A foreign
+    # page cannot read the token (same-origin policy), so it cannot
+    # forge a request even though it can reach the loopback server.
+    token = secrets.token_urlsafe(32)
+    app.state.csrf_token = token
+
+    @app.middleware("http")
+    async def _local_only(request: Request, call_next):
+        # A single choke point: every request, every endpoint, goes
+        # through this. A new endpoint is protected by default; no
+        # per-endpoint check to forget. Order matters: the Host and
+        # Origin checks run first, so a foreign request is rejected
+        # before it ever reaches the token check.
+        host = _hostname_of(request.headers.get("host"))
+        if host is not None and host.lower() not in _LOCAL_HOSTS:
+            return JSONResponse(
+                {"detail": "Foreign host rejected"}, status_code=403
+            )
+        origin = request.headers.get("origin")
+        if origin:
+            origin_host = _hostname_of(urlparse(origin).netloc)
+            if (
+                origin_host is None
+                or origin_host.lower() not in _LOCAL_HOSTS
+            ):
+                return JSONResponse(
+                    {"detail": "Cross-origin request rejected"},
+                    status_code=403,
+                )
+        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            if request.headers.get(_TOKEN_HEADER) != token:
+                return JSONResponse(
+                    {"detail": "Missing or invalid request token"},
+                    status_code=403,
+                )
+        return await call_next(request)
 
     def get_queue() -> ApprovalQueue:
         # Re-read the file on every request so drafts queued by the CLI
@@ -585,7 +658,10 @@ def create_app(
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
-        return _load_template()
+        # The per-launch token is injected here, replacing the
+        # placeholder in the template, so the page's JS can send it
+        # back. The placeholder is replaced, never shown to the user.
+        return _load_template().replace("__BELAY_TOKEN__", token)
 
     @app.get("/belay-icon.png")
     def icon() -> FileResponse:

@@ -554,8 +554,9 @@ class TestDashboardApproveExecutes(unittest.TestCase):
         config = Config.from_env()
         config.stub_mode = True
         config.approvals_file = self.path
+        self.app = create_app(config=config, queue=self.queue)
         self.client = TestClient(
-            create_app(config=config, queue=self.queue)
+            self.app, headers={"X-Belay-Token": self.app.state.csrf_token}
         )
 
     def tearDown(self):

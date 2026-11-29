@@ -174,15 +174,16 @@ class DashboardViewsTestCase(unittest.TestCase):
             }
         )
 
+        self.app = create_app(
+            config=self.config,
+            queue=self.queue,
+            memory=self.memory,
+            schedules=self.schedules,
+            escalations=self.escalations,
+            mcp_servers=self.mcp_servers,
+        )
         self.client = TestClient(
-            create_app(
-                config=self.config,
-                queue=self.queue,
-                memory=self.memory,
-                schedules=self.schedules,
-                escalations=self.escalations,
-                mcp_servers=self.mcp_servers,
-            )
+            self.app, headers={"X-Belay-Token": self.app.state.csrf_token}
         )
 
     def tearDown(self):
