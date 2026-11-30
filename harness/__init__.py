@@ -91,4 +91,4 @@ __all__ = [
     "select_external_tools",
 ]
 
-__version__ = "0.18.8"
+__version__ = "0.19.0"
