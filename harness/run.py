@@ -32,6 +32,7 @@ Usage:
     python -m harness.run setup [--demo | --wizard | --clear-demo]
     python -m harness.run dashboard [--port 8000]
     python -m harness.run launch [--port 8000]
+    python -m harness.run mcp
     python -m harness.run
 
 A bare run with no subcommand launches the dashboard (v1.16.0):
@@ -279,6 +280,18 @@ def cmd_launch(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         print("\nBelay stopped.")
     return 0
+
+
+def cmd_mcp(_args: argparse.Namespace) -> int:
+    """Serve Belay itself as an MCP server over stdio (v0.19.0).
+
+    Any MCP-capable client can list the agents, run one for an account,
+    and work the approval queue. Agent runs draft into the queue only;
+    a human approves before anything leaves, exactly as the CLI does.
+    Blocks until the client disconnects (Ctrl-C)."""
+    from harness.mcp_server import main as mcp_server_main
+
+    return mcp_server_main()
 
 
 def _create_launcher_after_wizard() -> None:
@@ -1039,6 +1052,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     launch_p.add_argument("--port", type=int, default=8000)
     launch_p.set_defaults(func=cmd_launch)
+
+    mcp_server_p = sub.add_parser(
+        "mcp",
+        help="Serve Belay itself as an MCP server over stdio.",
+    )
+    mcp_server_p.set_defaults(func=cmd_mcp)
 
     setup_p = sub.add_parser("setup", help="First run: demo data or the setup wizard.")
     setup_p.add_argument("--demo", action="store_true", help="Fill the stores with demo data.")

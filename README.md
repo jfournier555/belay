@@ -483,6 +483,29 @@ read-only. A server that fails to connect is reported and skipped,
 never fatal. Connections are per call: each tool call opens a fresh
 session, calls the tool, and closes it.
 
+## MCP server mode
+
+The other direction from the MCP client (v0.19.0): Belay itself is an
+MCP server, so any MCP-capable client can call Belay's agents as tools.
+The client lists the twenty-two agents, runs one for an account, and
+works the approval queue. Agent runs draft into the queue only; a
+human approves before anything leaves, exactly as the CLI does. A
+write draft executes only through the approval choke point, once per
+op, after approval.
+
+```bash
+python -m harness.mcp_server
+# or: belay mcp
+```
+
+The server speaks MCP over stdio. Configure credentials with the same
+env vars as the harness; without credentials it serves stub data
+(`HARNESS_STUB=1` forces stub mode).
+
+Tools: `belay_list_agents`, `belay_run_agent` (agent, account, optional
+text, changes, stub), `belay_list_approvals`, `belay_approve_draft`,
+`belay_reject_draft`.
+
 ## Dashboard
 
 The dashboard is the UI the CSM operates from. It is the single
@@ -543,6 +566,7 @@ current 0.18.x line; the pieces themselves are all shipped and current.
 | write-back | v1.3.0 (shipped) | The first write tools plus approval-gated execution. The Salesforce updater agent drafts field changes, activity logs, and stage moves; only an approved write draft executes, exactly once per change. |
 | scheduling | v1.4.0 (shipped) | A daemon that runs the harness on its own, so watch agents actually watch: file-backed schedules (daily/weekly, named timezone), a run-once mode for system cron, a single-instance daemon, scheduled runs draft into the approval queue only. |
 | MCP client | v1.5.0 (shipped) | A harness-side MCP client that picks up MCP servers the user already has connected: stdio and SSE, namespaced tools, selection by description, adapters, write-flag safety. |
+| MCP server mode | v0.19.0 (shipped) | Belay itself as an MCP server over stdio: list agents, run one for an account, work the approval queue. Agent runs draft into the queue only; writes execute only through the approval choke point, once per op, after approval. |
 
 ## Agents v1.6.0–v1.10.0 (all shipped)
 
