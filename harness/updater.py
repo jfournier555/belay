@@ -11,8 +11,8 @@ the new version fails to start.
 The replace is staged, never in place: the running binary is
 untouchable while it runs (Windows locks it outright), so the new
 file lands as `<name>.new` beside it and the swap happens on the
-next launch, when the launcher sees the staged file and swaps it
-in. A failed start after the swap restores the backup.
+next launch, when main() in harness/run.py sees the staged file
+and swaps it in. A failed start after the swap restores the backup.
 """
 
 from __future__ import annotations
@@ -144,13 +144,17 @@ def stage_update(asset_path: str, install_path: str) -> str:
     """Stage a downloaded asset next to the install as `<name>.new`
     and keep a backup of the current install as `<name>.bak`.
     Returns the staged path. The swap itself happens on the next
-    launch (see harness/launcher.py): the running binary is never
-    replaced while it runs."""
+    launch (see apply_staged_update): the running binary is never
+    replaced while it runs. A `<name>.new.sha256` sidecar records
+    the staged file's hash, so the launch-time check can verify the
+    staged bytes are the ones that were downloaded."""
     staged = install_path + ".new"
     backup = install_path + ".bak"
     shutil.copy2(asset_path, staged)
     if os.path.exists(install_path) and not os.path.exists(backup):
         shutil.copy2(install_path, backup)
+    with open(staged + ".sha256", "w", encoding="utf-8") as f:
+        f.write(_sha256_file(staged) + "\n")
     return staged
 
 
@@ -164,16 +168,79 @@ def rollback(install_path: str) -> bool:
     return True
 
 
+def _verify_staged(staged: str) -> bool:
+    """True when a staged file is safe to swap in: it exists, is
+    non-empty, and its bytes match what was downloaded. The
+    `<name>.new.sha256` sidecar written at stage time is the exact
+    check; without it, the hash must appear in the release
+    SHA256SUMS in the data dir when one was saved; with neither,
+    only the size check applies."""
+    try:
+        if not os.path.isfile(staged) or os.path.getsize(staged) == 0:
+            return False
+    except OSError:
+        return False
+    digest = _sha256_file(staged)
+    sidecar = staged + ".sha256"
+    try:
+        with open(sidecar, "r", encoding="utf-8") as f:
+            recorded = f.read().strip().split()[0].lower()
+        return recorded == digest
+    except (OSError, IndexError):
+        pass
+    sums_path = os.path.join(data_dir(), "SHA256SUMS")
+    try:
+        with open(sums_path, "r", encoding="utf-8") as f:
+            listed = {
+                line.split()[0].lower()
+                for line in f
+                if line.split()
+            }
+    except OSError:
+        return True
+    if not listed:
+        return True
+    return digest in listed
+
+
+def _discard_staged(staged: str) -> None:
+    """Remove a staged file and its sidecar, best effort. A corrupt
+    staged file is discarded so it does not block future updates."""
+    for path in (staged, staged + ".sha256"):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
 def apply_staged_update(install_path: str) -> str:
     """Swap a staged `<name>.new` into place. Returns "updated" when
     a staged file was swapped in, "none" when there was nothing
-    staged, "rolled-back" when the swap happened but the new file
-    failed its start check and the backup was restored. The start
-    check runs the new file with --version and requires exit 0."""
+    staged, "invalid" when the staged file failed verification (it
+    is discarded), "deferred" when the swap could not happen because
+    the install is locked (the staged file is left for a later
+    launch), and "rolled-back" when the swap happened but the new
+    file failed its start check and the backup was restored. The
+    start check runs the new file with --version and requires
+    exit 0. A backup of the current install is made first when none
+    exists, so a failed swap never leaves the user with no working
+    binary."""
     staged = install_path + ".new"
     if not os.path.exists(staged):
         return "none"
-    os.replace(staged, install_path)
+    if not _verify_staged(staged):
+        _discard_staged(staged)
+        return "invalid"
+    backup = install_path + ".bak"
+    if os.path.exists(install_path) and not os.path.exists(backup):
+        try:
+            shutil.copy2(install_path, backup)
+        except OSError:
+            return "deferred"
+    try:
+        os.replace(staged, install_path)
+    except OSError:
+        return "deferred"
     try:
         import subprocess  # noqa: PLC0415 - only needed at swap time
 

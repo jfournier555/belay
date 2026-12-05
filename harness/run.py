@@ -1286,8 +1286,43 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _apply_pending_update() -> str | None:
+    """Swap in a staged update at launch, packaged installs only.
+
+    From source (python -m harness.run) sys.executable is the Python
+    interpreter, which must never be touched, so the swap runs only
+    when frozen. Returns the updater's result ("updated",
+    "rolled-back", "invalid", "deferred") or None when there was
+    nothing staged or the swap does not apply here. Never raises:
+    a failed swap must never break a launch."""
+    try:
+        from harness.paths import is_frozen
+
+        if not is_frozen():
+            return None
+        from harness.updater import apply_staged_update
+
+        result = apply_staged_update(sys.executable)
+    except Exception:  # noqa: BLE001 - the launch goes on regardless
+        return None
+    return result if result != "none" else None
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    pending = _apply_pending_update()
+    if pending == "updated":
+        print("Belay updated. The new version takes effect on the next launch.")
+    elif pending == "rolled-back":
+        print(
+            "The staged Belay update failed to start; kept the previous version.",
+            file=sys.stderr,
+        )
+    elif pending == "invalid":
+        print(
+            "Discarded a corrupt staged Belay update; nothing was changed.",
+            file=sys.stderr,
+        )
     if not argv:
         # Bare `belay` with no subcommand (v1.16.0, decided): launch
         # the dashboard. The GUI is the default first run; the CLI

@@ -193,6 +193,103 @@ class TestStageAndRollback(unittest.TestCase):
         self.assertEqual(updater.apply_staged_update(self.install), "none")
 
 
+class TestApplyStagedUpdate(unittest.TestCase):
+    """The hardened swap: verification, backup-first, deferred locks."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._orig_data_dir = updater.data_dir
+        updater.data_dir = lambda: self.tmp.name
+        self.install = os.path.join(self.tmp.name, "belay")
+        with open(self.install, "wb") as f:
+            f.write(b"old-binary")
+        # A staged file that actually runs: a shell script answering
+        # --version with exit 0, the way a real Belay binary does.
+        self.script = os.path.join(self.tmp.name, "new-belay")
+        with open(self.script, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\necho \"Belay 0.21.0\"\n")
+        os.chmod(self.script, 0o755)
+
+    def tearDown(self):
+        updater.data_dir = self._orig_data_dir
+        self.tmp.cleanup()
+
+    def _stage_script(self):
+        return updater.stage_update(self.script, self.install)
+
+    def test_apply_swaps_in_valid_executable(self):
+        self._stage_script()
+        self.assertEqual(updater.apply_staged_update(self.install), "updated")
+        with open(self.install, "rb") as f:
+            self.assertIn(b"Belay 0.21.0", f.read())
+        with open(self.install + ".bak", "rb") as f:
+            self.assertEqual(f.read(), b"old-binary")
+        self.assertFalse(os.path.exists(self.install + ".new"))
+
+    def test_apply_rejects_empty_staged_file(self):
+        staged = self.install + ".new"
+        with open(staged, "wb"):
+            pass
+        self.assertEqual(updater.apply_staged_update(self.install), "invalid")
+        with open(self.install, "rb") as f:
+            self.assertEqual(f.read(), b"old-binary")
+        self.assertFalse(os.path.exists(staged))
+
+    def test_apply_rejects_hash_mismatch(self):
+        staged = self._stage_script()
+        with open(staged, "wb") as f:
+            f.write(b"tampered-bytes")
+        self.assertEqual(updater.apply_staged_update(self.install), "invalid")
+        with open(self.install, "rb") as f:
+            self.assertEqual(f.read(), b"old-binary")
+        self.assertFalse(os.path.exists(staged))
+
+    def test_apply_creates_backup_when_missing(self):
+        # Stage by hand, no .bak: the swap must make one first.
+        staged = self.install + ".new"
+        import shutil
+
+        shutil.copy2(self.script, staged)
+        digest = updater._sha256_file(staged)
+        with open(staged + ".sha256", "w", encoding="utf-8") as f:
+            f.write(digest + "\n")
+        self.assertEqual(updater.apply_staged_update(self.install), "updated")
+        with open(self.install + ".bak", "rb") as f:
+            self.assertEqual(f.read(), b"old-binary")
+
+    def test_apply_sums_fallback_accepts_listed_hash(self):
+        # No sidecar: the release SHA256SUMS in the data dir is the check.
+        staged = self.install + ".new"
+        import shutil
+
+        shutil.copy2(self.script, staged)
+        digest = updater._sha256_file(staged)
+        with open(os.path.join(self.tmp.name, "SHA256SUMS"), "w", encoding="utf-8") as f:
+            f.write("%s  belay-linux\n" % digest)
+        self.assertEqual(updater.apply_staged_update(self.install), "updated")
+
+    def test_apply_sums_fallback_rejects_unlisted_hash(self):
+        staged = self.install + ".new"
+        import shutil
+
+        shutil.copy2(self.script, staged)
+        with open(os.path.join(self.tmp.name, "SHA256SUMS"), "w", encoding="utf-8") as f:
+            f.write("%s  belay-linux\n" % ("0" * 64))
+        self.assertEqual(updater.apply_staged_update(self.install), "invalid")
+        with open(self.install, "rb") as f:
+            self.assertEqual(f.read(), b"old-binary")
+
+    def test_apply_deferred_when_install_locked(self):
+        self._stage_script()
+        with mock.patch("os.replace", side_effect=PermissionError("locked")):
+            self.assertEqual(
+                updater.apply_staged_update(self.install), "deferred"
+            )
+        with open(self.install, "rb") as f:
+            self.assertEqual(f.read(), b"old-binary")
+        self.assertTrue(os.path.exists(self.install + ".new"))
+
+
 class TestUpdateFlow(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

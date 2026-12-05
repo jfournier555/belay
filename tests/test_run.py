@@ -124,5 +124,52 @@ class TestCli(unittest.TestCase):
         self.assertIn("--hours-saved", buf.getvalue())
 
 
+class TestApplyPendingUpdate(unittest.TestCase):
+    """The launch-time swap runs only for packaged installs and
+    never breaks a launch."""
+
+    def test_source_checkout_never_swaps(self):
+        import harness.run as run_mod
+
+        with unittest.mock.patch(
+            "harness.paths.is_frozen", return_value=False
+        ), unittest.mock.patch(
+            "harness.updater.apply_staged_update"
+        ) as apply:
+            self.assertIsNone(run_mod._apply_pending_update())
+            apply.assert_not_called()
+
+    def test_frozen_install_applies_pending_update(self):
+        import harness.run as run_mod
+
+        with unittest.mock.patch(
+            "harness.paths.is_frozen", return_value=True
+        ), unittest.mock.patch(
+            "harness.updater.apply_staged_update", return_value="updated"
+        ):
+            self.assertEqual(run_mod._apply_pending_update(), "updated")
+
+    def test_nothing_staged_is_none(self):
+        import harness.run as run_mod
+
+        with unittest.mock.patch(
+            "harness.paths.is_frozen", return_value=True
+        ), unittest.mock.patch(
+            "harness.updater.apply_staged_update", return_value="none"
+        ):
+            self.assertIsNone(run_mod._apply_pending_update())
+
+    def test_swap_failure_never_breaks_launch(self):
+        import harness.run as run_mod
+
+        with unittest.mock.patch(
+            "harness.paths.is_frozen", return_value=True
+        ), unittest.mock.patch(
+            "harness.updater.apply_staged_update",
+            side_effect=OSError("boom"),
+        ):
+            self.assertIsNone(run_mod._apply_pending_update())
+
+
 if __name__ == "__main__":
     unittest.main()
