@@ -120,12 +120,7 @@ Missing credentials fall back to stub mode for that connector, so you can connec
 ```
 Job (free text or --agent + --account)
   -> Router (keyword first, small-model LLM only when ambiguous)
-  -> Specialist agent (1 of 22, all implemented: the original 8 in v0.7,
-     value-finder in v0.9.0, salesforce-updater in v1.3.0, risk-watcher
-     in v1.6.0, escalation-manager in v1.7.0, competitive-defense in
-     v1.8.0, stakeholder-mapper in v1.9.0, case-triage in v1.10.0, and
-     the final 7 (adoption gaps, call recap, champion change,
-     churn post-mortem, EBR prep, handoff, trust repair) in v0.18.0)
+  -> Specialist agent (1 of 28, all implemented; see the table below)
   -> Tools (10 connectors, summary-first results)
   -> Draft
   -> Proof checklist (the agent self-checks "done" before queueing)
@@ -226,8 +221,8 @@ python -m harness.run run --agent renewal-desk --account "Acme Corp"
 
 ## The twenty-eight agents
 
-Each agent owns one job, not a schedule. Cadence is the scheduler
-(v1.4.0), a separate architecture piece.
+Each agent owns one job, not a schedule. Cadence is the scheduler,
+a separate architecture piece.
 
 | Agent | Status | What it does |
 |---|---|---|
@@ -253,6 +248,12 @@ Each agent owns one job, not a schedule. Cadence is the scheduler
 | trust-repair | implemented | Recovers trust after an outage, a bad escalation, or a missed promise: the trust-hit summary with evidence, the impact on relationships and renewals, and a recovery plan (acknowledge and own it, fix it, the follow-up cadence, the proof the customer will see). The hit, the impact, and the plan are harness-computed; each step names an owner and a date where the evidence supports one, and says so where it does not. With no incident named anywhere the draft names the gap, never a recovery for a failure that did not happen. Composes from prior escalation-manager, risk-watcher, call-recap-and-commitments, and case-triage drafts when they exist; gathers directly otherwise. |
 | ebr-prep | implemented | Prepares an executive business review for a specific executive meeting, distinct from qbr-builder's quarterly cadence deck: outcomes and value delivered, not activity, and ends with an ask (a renewal, an expansion, or a decision the executives must make). The executive summary, the value figures, the risks and their mitigations, the ask, the executive audience, and the last review's goals are harness-computed; every number carries a source, and a missing number is named as a gap. Composes from prior qbr-builder, briefer, value-finder, expansion-spotter, risk-watcher, adoption-gaps, trust-repair, stakeholder-mapper, and call-recap-and-commitments drafts when they exist; gathers directly otherwise. |
 | churn-post-mortem | implemented | Documents why a churned account left and hands the record to sales for a future re-approach, not a CS win-back: the churn reason with evidence, what was lost, and the re-approach plan (when, who, what would have to change) with a do-not list for the SDR. The reason, the timing, and the contact are harness-computed; a reason is claimed only when evidence names it, the window comes from a named date, the replacement contract's renewal, or a cooling-off window counted from the closed-lost date (labeled proposed), and the contact is a successor, the departed champion at a named new company, or the account owner. With no evidence the draft names the gap instead of inventing a reason, a window, or a contact. Composes from prior risk-watcher, escalation-manager, champion-change, trust-repair, call-recap-and-commitments, adoption-gaps, renewal-desk, and briefer drafts when they exist; gathers directly otherwise. |
+| inbox-triage | implemented | Triages the inbox for an account: sorts incoming messages by urgency, flags what needs action vs. what can wait, drafts first replies for the urgent ones. |
+| portfolio-digest | implemented | Drafts a weekly portfolio digest across the whole book: health changes, what moved, what needs attention, and the accounts to act on first. |
+| at-risk-report | implemented | Drafts a deep-dive report on one at-risk account: the signals, the evidence, the severity, and the save plan. |
+| health-drop-diagnosis | implemented | Diagnoses why an account's health score dropped: traces the drop back to the signal that caused it and names the fix. |
+| customer-health-review | implemented | Runs a periodic health review on an account: scores it, flags what changed since the last review, and names the next actions. |
+| churn-save-plan | implemented | Builds the save plan for an account at churn risk: the outreach sequence, the escalation path, and the win-back offer. |
 
 ## Composition
 
@@ -429,7 +430,7 @@ effect without a restart.
 
 ## MCP client
 
-Until v1.5.0 the harness only called its own connector tools
+Until the MCP client, the harness only called its own connector tools
 in-process; the MCP servers in `connectors/` were standalone, for
 other clients to call. The MCP client turns that around: it connects
 to MCP servers the user already runs, over stdio or SSE, and
@@ -553,38 +554,35 @@ A request with a foreign Host or Origin header is rejected. The user
 never sees the token and never types it. Approve
 and reject buttons call the same approval queue the CLI uses.
 
-## Architecture v1.x (all shipped)
+## Architecture (all shipped)
 
-Architecture first, then agents. These shipped as minor releases before the
-agent candidates below. Version note: the v1.0.0–v1.16.0 labels are when
-each piece shipped, under the numbering used before the reset to the
-current 0.18.x line; the pieces themselves are all shipped and current.
+Architecture first, then agents. All shipped and current.
 
 | Piece | Target | What it will do |
 |---|---|---|
-| dashboard | v0.8.0 (shipped), finished v1.11.0 | Local web UI over the live harness state, one interface for the whole harness: overview, queue (approve/edit/reject), memory, schedules, escalations, write-back, MCP servers, agents. Pulled forward ahead of v1.0.0 at Justin's Nov 20 decision; finished after the v1 line, as v1.11.0, not v2.0.0: the spec reserves v2.0.0 for a major new capability family. |
-| composition | v1.1.0 (shipped) | Agents build on each other's outputs; the QBR is built from renewal-desk, expansion-spotter, and voice-of-customer drafts, falling back to direct gathering when no prior drafts exist. |
-| memory | v1.2.0 (shipped) | Persistent memory across runs: past drafts, decisions, and corrections per account, injected as context next run, bounded by the token budget. Capture in the approval queue; edits store the correction itself. Local only, never crosses accounts. |
-| write-back | v1.3.0 (shipped) | The first write tools plus approval-gated execution. The Salesforce updater agent drafts field changes, activity logs, and stage moves; only an approved write draft executes, exactly once per change. |
-| scheduling | v1.4.0 (shipped) | A daemon that runs the harness on its own, so watch agents actually watch: file-backed schedules (daily/weekly, named timezone), a run-once mode for system cron, a single-instance daemon, scheduled runs draft into the approval queue only. |
-| MCP client | v1.5.0 (shipped) | A harness-side MCP client that picks up MCP servers the user already has connected: stdio and SSE, namespaced tools, selection by description, adapters, write-flag safety. |
+| dashboard | v0.8.0 (shipped) | Local web UI over the live harness state, one interface for the whole harness: overview, queue (approve/edit/reject), memory, schedules, escalations, write-back, MCP servers, agents. Pulled forward at Justin's Nov 20 decision; the spec reserves v2.0.0 for a major new capability family. |
+| composition | (shipped) | Agents build on each other's outputs; the QBR is built from renewal-desk, expansion-spotter, and voice-of-customer drafts, falling back to direct gathering when no prior drafts exist. |
+| memory | (shipped) | Persistent memory across runs: past drafts, decisions, and corrections per account, injected as context next run, bounded by the token budget. Capture in the approval queue; edits store the correction itself. Local only, never crosses accounts. |
+| write-back | (shipped) | The first write tools plus approval-gated execution. The Salesforce updater agent drafts field changes, activity logs, and stage moves; only an approved write draft executes, exactly once per change. |
+| scheduling | (shipped) | A daemon that runs the harness on its own, so watch agents actually watch: file-backed schedules (daily/weekly, named timezone), a run-once mode for system cron, a single-instance daemon, scheduled runs draft into the approval queue only. |
+| MCP client | (shipped) | A harness-side MCP client that picks up MCP servers the user already has connected: stdio and SSE, namespaced tools, selection by description, adapters, write-flag safety. |
 | MCP server mode | v0.19.0 (shipped) | Belay itself as an MCP server over stdio: list agents, run one for an account, work the approval queue. Agent runs draft into the queue only; writes execute only through the approval choke point, once per op, after approval. |
 
-## Agents v1.6.0–v1.10.0 (all shipped)
+## Agents (all shipped)
 
 | Agent | Target | What it will do |
 |---|---|---|
-| risk-watcher | v1.6.0 (shipped) | Watches continuously for churn signals: usage drops, ticket spikes, champion departure, sponsor disengagement. When a champion leaves, it asks whether the org mandate changed, names the successor question, and validates the successor's priorities. |
-| escalation-manager | v1.7.0 (shipped) | Owns escalations end to end: drafts the escalation plan (situation, people, ask, exec update, customer comms, fallback) for high-severity signals, and tracks each escalation open, escalated, resolved, one record per signal per account. |
-| competitive-defense | v1.8.0 (shipped) | Watches for displacement risk: competitor mentions, evaluation signals, champion doubt. Drafts the defense brief: threats ranked by severity (harness-computed), evidence with its source, the vulnerability, the wedge to hold the account, and the proof points to use. A rival is named only when the records name one. |
-| stakeholder-mapper | v1.9.0 (shipped) | Builds the relationship map: users, champions, economic buyers, blockers, and how they connect. Records influence, not just titles. |
-| case-triage | v1.10.0 (shipped) | Triages incoming cases, tickets, and issues: groups them by subject across systems, ranks them by priority (harness-computed), and drafts a first response or internal summary per item with a suggested owner. Stale, duplicated, or already-covered items are flagged, not re-triaged. |
+| risk-watcher | (shipped) | Watches continuously for churn signals: usage drops, ticket spikes, champion departure, sponsor disengagement. When a champion leaves, it asks whether the org mandate changed, names the successor question, and validates the successor's priorities. |
+| escalation-manager | (shipped) | Owns escalations end to end: drafts the escalation plan (situation, people, ask, exec update, customer comms, fallback) for high-severity signals, and tracks each escalation open, escalated, resolved, one record per signal per account. |
+| competitive-defense | (shipped) | Watches for displacement risk: competitor mentions, evaluation signals, champion doubt. Drafts the defense brief: threats ranked by severity (harness-computed), evidence with its source, the vulnerability, the wedge to hold the account, and the proof points to use. A rival is named only when the records name one. |
+| stakeholder-mapper | (shipped) | Builds the relationship map: users, champions, economic buyers, blockers, and how they connect. Records influence, not just titles. |
+| case-triage | (shipped) | Triages incoming cases, tickets, and issues: groups them by subject across systems, ranks them by priority (harness-computed), and drafts a first response or internal summary per item with a suggested owner. Stale, duplicated, or already-covered items are flagged, not re-triaged. |
 
 ## Connectors
 
 | Connector | Status | Tools |
 |---|---|---|
-| Salesforce | v0.2, writes v1.3.0 | `salesforce_get_account`, `salesforce_list_opportunities`, `salesforce_list_cases`, `salesforce_update_fields`, `salesforce_log_activity`, `salesforce_move_stage` |
+| Salesforce | v0.2, writes | `salesforce_get_account`, `salesforce_list_opportunities`, `salesforce_list_cases`, `salesforce_update_fields`, `salesforce_log_activity`, `salesforce_move_stage` |
 | Slack | v0.2 | `slack_search_messages`, `slack_list_channels`, `slack_get_thread` |
 | Gong | v0.8.2 | `gong_list_calls`, `gong_get_call_summary`, `gong_search_transcripts` |
 | HubSpot | v0.8.3 | `hubspot_get_company`, `hubspot_list_deals`, `hubspot_list_tickets` |
@@ -592,7 +590,7 @@ current 0.18.x line; the pieces themselves are all shipped and current.
 | Zoom | v0.8.5 | `zoom_list_recordings`, `zoom_get_recording_summary`, `zoom_search_transcripts` |
 | Zendesk | v0.8.6 | `zendesk_list_tickets`, `zendesk_search_tickets`, `zendesk_get_ticket` |
 | Linear | v0.8.7 | `linear_list_issues`, `linear_search_issues`, `linear_get_issue` |
-| Google Calendar | v1.16.0, read-only | `gcal_list_events`, `gcal_get_event` |
+| Google Calendar | read-only | `gcal_list_events`, `gcal_get_event` |
 | CSV accounts | v0.18.0, read-only, local file | `csv_list_accounts`, `csv_get_account`, `csv_list_opportunities`, `csv_list_cases` |
 
 Each connector exposes its tools two ways, from one implementation
@@ -613,14 +611,14 @@ python -m connectors.gcal.server
 python -m connectors.csv.server
 ```
 
-The MCP servers are also callable from the harness via an MCP client
-(v1.5.0): external servers connect over stdio or SSE and their tools
+The MCP servers are also callable from the harness via an MCP client:
+external servers connect over stdio or SSE and their tools
 register in the registry, namespaced by server, alongside the
 in-process connector tools.
 
-## What is real vs scaffolded (v1.11.0 honesty)
+## What is real vs scaffolded
 
-**Real, tested (514 unit tests, all passing):**
+**Real, tested (1,274 unit tests, all passing):**
 - Router (explicit, keyword, small-model LLM, default), tool registry
   (summary-first), approval queue (file-backed, persists), token budget,
   stub LLM, OpenAI-compatible LLM client (tested with a mocked transport).
@@ -629,7 +627,9 @@ in-process connector tools.
   finder, voice of customer, value finder, Salesforce updater, risk
   watcher, escalation manager, competitive defense, stakeholder
   mapper, case triage, champion change, handoff, adoption gaps, call recap and commitments,
-  trust repair, ebr prep, and churn post-mortem.
+  trust repair, ebr prep, churn post-mortem, inbox triage, portfolio
+  digest, at-risk report, health-drop diagnosis, customer health
+  review, and churn save plan.
 - Write-back: the updater agent drafts changes with a harness-computed
   dry-run preview; only an approved write draft executes, exactly once
   per change, and rejected drafts never execute; stub writes simulate
@@ -651,7 +651,7 @@ in-process connector tools.
   selected by description and called with arguments filled from the
   job; a server that fails to connect is reported and skipped; write
   tools are never gathered, only approval-gated execution runs them.
-- The dashboard (v0.8.0, finished v1.11.0): local FastAPI server
+- The dashboard (v0.8.0): local FastAPI server
   reading the live store files. Overview, approval queue with
   completeness checks, source links, and working approve/edit/reject,
   memory, schedules, escalations, write-back, MCP servers, agents.
@@ -669,17 +669,16 @@ in-process connector tools.
   against the documented APIs, but no credentials were available while
   building v0.2 (Salesforce/Slack), v0.8.2 (Gong), v0.8.3 (HubSpot),
   v0.8.4 (Gmail), v0.8.5 (Zoom), v0.8.6 (Zendesk), v0.8.7 (Linear),
-  or v1.3.0 (Salesforce writes), so they have not run
+  or write-back (Salesforce writes), so they have not run
   against a real org, workspace, Gong account, HubSpot portal, mailbox,
   Zoom account, Zendesk instance, or Linear workspace.
   Treat them as "written, not verified" until someone runs them with
   real credentials. Stub mode is what runs in the demo and the tests.
 
-**Shipped in the v1 line, nothing scaffolded left:**
-- Architecture pieces: composition (v1.1.0), memory (v1.2.0),
-  write-back (v1.3.0), scheduling (v1.4.0), MCP client (v1.5.0).
-- New agents: risk-watcher (v1.6.0), escalation-manager (v1.7.0), competitive-defense (v1.8.0), stakeholder-mapper (v1.9.0), case-triage (v1.10.0).
-- Finished dashboard (v1.11.0).
+**Shipped, nothing scaffolded left:**
+- Architecture pieces: composition, memory, write-back, scheduling, MCP client.
+- New agents: risk-watcher, escalation-manager, competitive-defense, stakeholder-mapper, case-triage.
+- Finished dashboard.
 
 ## Adding a connector
 
