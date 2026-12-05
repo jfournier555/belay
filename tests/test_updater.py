@@ -359,5 +359,270 @@ class TestUpdateFlow(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "belay-linux.tar.gz")))
 
 
+class TestMacDmgUpdate(unittest.TestCase):
+    """The macOS dmg flow: a .dmg is mounted, the new .app is
+    verified and copied over, the dmg is unmounted. No real dmg
+    is mounted and /Applications is never touched: hdiutil is
+    faked, and the .app lives in a temp dir."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._orig_data_dir = updater.data_dir
+        updater.data_dir = lambda: self.tmp.name
+        # The installed .app, with the old binary.
+        self.app_dir = os.path.join(self.tmp.name, "Belay.app")
+        self.install = os.path.join(
+            self.app_dir, "Contents", "MacOS", "belay"
+        )
+        self._write_app(self.app_dir, "Belay 0.20.0")
+        # The "mounted" dmg contents: a new .app.
+        self.mount_dir = os.path.join(self.tmp.name, "mount")
+        self.new_app = os.path.join(self.mount_dir, "Belay.app")
+        self._write_app(self.new_app, "Belay 0.21.0")
+        # A fake .dmg file to stage.
+        self.dmg = os.path.join(self.tmp.name, "Belay-macos.dmg")
+        with open(self.dmg, "wb") as f:
+            f.write(b"fake-dmg-bytes")
+        self.hdiutil_calls = []
+
+    def tearDown(self):
+        updater.data_dir = self._orig_data_dir
+        self.tmp.cleanup()
+
+    def _write_app(self, app_dir, version_line):
+        binary = os.path.join(app_dir, "Contents", "MacOS", "belay")
+        os.makedirs(os.path.dirname(binary), exist_ok=True)
+        with open(binary, "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\necho "%s"\n' % version_line)
+        os.chmod(binary, 0o755)
+
+    def _write_failing_app(self, app_dir):
+        binary = os.path.join(app_dir, "Contents", "MacOS", "belay")
+        os.makedirs(os.path.dirname(binary), exist_ok=True)
+        with open(binary, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(binary, 0o755)
+
+    def _fake_hdiutil(self, attach_ok=True, detach_ok=True, mount=None):
+        import plistlib
+        import subprocess
+
+        mount = mount if mount is not None else self.mount_dir
+        plist = plistlib.dumps(
+            {
+                "system-entities": [
+                    {
+                        "mount-point": mount,
+                        "dev-entry": "/dev/disk2",
+                        "volume-kind": "hfs",
+                    }
+                ]
+            }
+        )
+
+        def fake(args, timeout=None):
+            self.hdiutil_calls.append(list(args))
+            if args[0] == "attach":
+                if attach_ok:
+                    return subprocess.CompletedProcess(
+                        args, 0, stdout=plist, stderr=b""
+                    )
+                return subprocess.CompletedProcess(
+                    args, 1, stdout=b"", stderr=b"no mount"
+                )
+            if args[0] == "detach":
+                code = 0 if detach_ok else 1
+                return subprocess.CompletedProcess(
+                    args, code, stdout=b"", stderr=b""
+                )
+            raise AssertionError("unexpected hdiutil call: %r" % (args,))
+
+        return fake
+
+    def _stage_dmg(self):
+        return updater.stage_update(self.dmg, self.install)
+
+    def _installed_version(self):
+        with open(self.install, "rb") as f:
+            return f.read()
+
+    def test_stage_dmg_uses_new_dmg_suffix(self):
+        staged = self._stage_dmg()
+        self.assertTrue(staged.endswith(".new.dmg"))
+        self.assertTrue(os.path.exists(staged + ".sha256"))
+        # No binary backup: the whole .app is backed up at swap time.
+        self.assertFalse(os.path.exists(self.install + ".bak"))
+
+    def test_dmg_happy_path(self):
+        self._stage_dmg()
+        with mock.patch.object(
+            updater, "_hdiutil", self._fake_hdiutil()
+        ), mock.patch("sys.platform", "darwin"):
+            result = updater.apply_staged_update(self.install)
+        self.assertEqual(result, "updated")
+        self.assertIn(b"Belay 0.21.0", self._installed_version())
+        with open(self.app_dir + ".bak" + "/Contents/MacOS/belay", "rb") as f:
+            self.assertIn(b"Belay 0.20.0", f.read())
+        self.assertFalse(os.path.exists(self.install + ".new.dmg"))
+        self.assertFalse(os.path.exists(self.install + ".new.dmg.sha256"))
+        verbs = [c[0] for c in self.hdiutil_calls]
+        self.assertEqual(verbs, ["attach", "detach"])
+        self.assertEqual(
+            self.hdiutil_calls[1][1], self.mount_dir
+        )  # detach got the mount point
+
+    def test_dmg_version_check_failure_leaves_old_app(self):
+        self._stage_dmg()
+        self._write_failing_app(self.new_app)
+        with mock.patch.object(
+            updater, "_hdiutil", self._fake_hdiutil()
+        ), mock.patch("sys.platform", "darwin"):
+            result = updater.apply_staged_update(self.install)
+        self.assertEqual(result, "invalid")
+        self.assertIn(b"Belay 0.20.0", self._installed_version())
+        self.assertFalse(os.path.exists(self.app_dir + ".bak"))
+        self.assertFalse(os.path.exists(self.install + ".new.dmg"))
+        verbs = [c[0] for c in self.hdiutil_calls]
+        self.assertEqual(verbs, ["attach", "detach"])
+
+    def test_dmg_mount_failure_defers_and_leaves_staged(self):
+        self._stage_dmg()
+        with mock.patch.object(
+            updater, "_hdiutil", self._fake_hdiutil(attach_ok=False)
+        ), mock.patch("sys.platform", "darwin"):
+            result = updater.apply_staged_update(self.install)
+        self.assertEqual(result, "deferred")
+        self.assertIn(b"Belay 0.20.0", self._installed_version())
+        self.assertTrue(os.path.exists(self.install + ".new.dmg"))
+        self.assertEqual(self.hdiutil_calls, [["attach", self.install + ".new.dmg", "-nobrowse", "-readonly", "-plist"]])
+
+    def test_dmg_missing_app_is_invalid_and_unmounts(self):
+        self._stage_dmg()
+        empty_mount = os.path.join(self.tmp.name, "empty-mount")
+        os.makedirs(empty_mount, exist_ok=True)
+        with mock.patch.object(
+            updater,
+            "_hdiutil",
+            self._fake_hdiutil(mount=empty_mount),
+        ), mock.patch("sys.platform", "darwin"):
+            result = updater.apply_staged_update(self.install)
+        self.assertEqual(result, "invalid")
+        self.assertIn(b"Belay 0.20.0", self._installed_version())
+        self.assertFalse(os.path.exists(self.install + ".new.dmg"))
+        verbs = [c[0] for c in self.hdiutil_calls]
+        self.assertEqual(verbs, ["attach", "detach"])
+
+    def test_dmg_hash_mismatch_never_mounts(self):
+        staged = self._stage_dmg()
+        with open(staged, "wb") as f:
+            f.write(b"tampered-dmg-bytes")
+        with mock.patch.object(
+            updater, "_hdiutil", self._fake_hdiutil()
+        ), mock.patch("sys.platform", "darwin"):
+            result = updater.apply_staged_update(self.install)
+        self.assertEqual(result, "invalid")
+        self.assertEqual(self.hdiutil_calls, [])
+        self.assertIn(b"Belay 0.20.0", self._installed_version())
+
+    def test_dmg_copy_failure_rolls_back(self):
+        self._stage_dmg()
+        import shutil
+
+        real_copytree = shutil.copytree
+
+        def flaky_copytree(src, dst, *args, **kwargs):
+            # Fail only the top-level new-app copy: copytree recurses
+            # into subdirs, so a call counter would also catch the
+            # backup's own recursion.
+            if os.path.abspath(src) == os.path.abspath(self.new_app):
+                raise OSError("disk full")
+            return real_copytree(src, dst, *args, **kwargs)
+
+        with mock.patch.object(
+            updater, "_hdiutil", self._fake_hdiutil()
+        ), mock.patch("sys.platform", "darwin"), mock.patch(
+            "shutil.copytree", side_effect=flaky_copytree
+        ):
+            result = updater.apply_staged_update(self.install)
+        self.assertEqual(result, "rolled-back")
+        self.assertIn(b"Belay 0.20.0", self._installed_version())
+        verbs = [c[0] for c in self.hdiutil_calls]
+        self.assertEqual(verbs, ["attach", "detach"])
+
+    def test_dmg_detach_failure_still_updated(self):
+        self._stage_dmg()
+        with mock.patch.object(
+            updater, "_hdiutil", self._fake_hdiutil(detach_ok=False)
+        ), mock.patch("sys.platform", "darwin"):
+            result = updater.apply_staged_update(self.install)
+        # The copy succeeded; a stuck mount is untidy, not a broken
+        # install, and the user can eject the dmg in Finder.
+        self.assertEqual(result, "updated")
+        self.assertIn(b"Belay 0.21.0", self._installed_version())
+
+    def test_update_picks_dmg_on_macos(self):
+        asset_bytes = b"fake-dmg-bytes"
+        digest = hashlib.sha256(asset_bytes).hexdigest()
+        sums = "%s  Belay-macos.dmg\n" % digest
+        assets = [
+            {"name": "belay.exe", "browser_download_url": "https://example.invalid/belay.exe"},
+            {"name": "Belay-macos.dmg", "browser_download_url": "https://example.invalid/Belay-macos.dmg"},
+            {"name": "belay-linux", "browser_download_url": "https://example.invalid/belay-linux"},
+            {"name": "SHA256SUMS", "browser_download_url": "https://example.invalid/SHA256SUMS"},
+        ]
+
+        def fake(request, timeout=None):
+            url = request.full_url if hasattr(request, "full_url") else str(request)
+            if "releases/latest" in url:
+                return FakeResponse(_release("v0.21.0", assets=assets))
+            if "SHA256SUMS" in url:
+                return FakeResponse(sums)
+            return FakeResponse(asset_bytes)
+
+        with mock.patch("sys.platform", "darwin"):
+            report = updater.update(
+                install_path=self.install, urlopen=fake
+            )
+        self.assertEqual(report["status"], "staged")
+        self.assertTrue(report["staged"].endswith(".new.dmg"))
+        self.assertTrue(os.path.exists(report["staged"]))
+
+    def test_app_dir_for_executable(self):
+        self.assertEqual(
+            updater._app_dir_for_executable(
+                "/Applications/Belay.app/Contents/MacOS/belay"
+            ),
+            "/Applications/Belay.app",
+        )
+        self.assertEqual(
+            updater._app_dir_for_executable(
+                "/tmp/foo/Belay.app/Contents/MacOS/belay"
+            ),
+            "/tmp/foo/Belay.app",
+        )
+        self.assertEqual(
+            updater._app_dir_for_executable("/usr/local/bin/belay"),
+            "/Applications/Belay.app",
+        )
+
+    def test_non_darwin_ignores_staged_dmg(self):
+        # A stray .new.dmg on Linux must not break the executable flow.
+        script = os.path.join(self.tmp.name, "new-belay")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\necho "Belay 0.21.0"\n')
+        os.chmod(script, 0o755)
+        updater.stage_update(script, self.install)
+        with open(self.install + ".new.dmg", "wb") as f:
+            f.write(b"stray-dmg")
+        with mock.patch.object(
+            updater, "_hdiutil", self._fake_hdiutil()
+        ):
+            result = updater.apply_staged_update(self.install)
+        self.assertEqual(result, "updated")
+        self.assertIn(b"Belay 0.21.0", self._installed_version())
+        self.assertTrue(os.path.exists(self.install + ".new.dmg"))
+        self.assertEqual(self.hdiutil_calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

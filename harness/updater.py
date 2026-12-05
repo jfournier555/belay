@@ -13,6 +13,13 @@ untouchable while it runs (Windows locks it outright), so the new
 file lands as `<name>.new` beside it and the swap happens on the
 next launch, when main() in harness/run.py sees the staged file
 and swaps it in. A failed start after the swap restores the backup.
+
+macOS is different: the release asset is a .dmg, and a disk image
+can never pass a --version start check, so it is staged as
+`<name>.new.dmg` instead and the launch-time swap mounts it with
+hdiutil, copies the new Belay.app over the installed one, and
+unmounts. A failed step restores the previous .app from its
+backup; the dmg is always unmounted.
 """
 
 from __future__ import annotations
@@ -141,18 +148,23 @@ def verify_asset(path: str, sha256sums: str | None) -> bool:
 
 
 def stage_update(asset_path: str, install_path: str) -> str:
-    """Stage a downloaded asset next to the install as `<name>.new`
-    and keep a backup of the current install as `<name>.bak`.
-    Returns the staged path. The swap itself happens on the next
-    launch (see apply_staged_update): the running binary is never
-    replaced while it runs. A `<name>.new.sha256` sidecar records
-    the staged file's hash, so the launch-time check can verify the
-    staged bytes are the ones that were downloaded."""
-    staged = install_path + ".new"
-    backup = install_path + ".bak"
+    """Stage a downloaded asset next to the install and keep a
+    backup of the current install. An executable stages as
+    `<name>.new` with a backup of the current binary as
+    `<name>.bak`; a macOS .dmg stages as `<name>.new.dmg` (the
+    whole .app is backed up at swap time, not here). Returns the
+    staged path. The swap itself happens on the next launch (see
+    apply_staged_update): the running binary is never replaced
+    while it runs. A `<name>.new.sha256` sidecar records the staged
+    file's hash, so the launch-time check can verify the staged
+    bytes are the ones that were downloaded."""
+    is_dmg = asset_path.lower().endswith(".dmg")
+    staged = install_path + (".new.dmg" if is_dmg else ".new")
     shutil.copy2(asset_path, staged)
-    if os.path.exists(install_path) and not os.path.exists(backup):
-        shutil.copy2(install_path, backup)
+    if not is_dmg:
+        backup = install_path + ".bak"
+        if os.path.exists(install_path) and not os.path.exists(backup):
+            shutil.copy2(install_path, backup)
     with open(staged + ".sha256", "w", encoding="utf-8") as f:
         f.write(_sha256_file(staged) + "\n")
     return staged
@@ -213,18 +225,192 @@ def _discard_staged(staged: str) -> None:
             pass
 
 
+def _version_check(binary: str) -> bool:
+    """True when a binary starts and answers --version with exit 0.
+    Any failure to run it counts as a failed check."""
+    try:
+        import subprocess  # noqa: PLC0415 - only needed at swap time
+
+        result = subprocess.run(
+            [binary, "--version"],
+            capture_output=True,
+            timeout=30,
+        )
+        return result.returncode == 0
+    except Exception:  # noqa: BLE001 - any start failure is a bad binary
+        return False
+
+
+def _app_dir_for_executable(executable: str) -> str:
+    """The .app bundle holding a frozen binary, or the default
+    install location when it cannot be determined. Walks up from
+    the binary looking for a *.app dir; a Belay.app install is
+    Belay.app/Contents/MacOS/belay, three levels up. Never a user
+    home path: the fallback is /Applications/Belay.app."""
+    current = os.path.abspath(executable)
+    for _ in range(4):
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        if parent.endswith(".app"):
+            return parent
+        current = parent
+    return "/Applications/Belay.app"
+
+
+def _hdiutil(args: list[str], timeout: float = 60):
+    """Run hdiutil. A tiny wrapper so tests can patch it without
+    touching subprocess."""
+    import subprocess  # noqa: PLC0415 - only needed for dmg updates
+
+    return subprocess.run(
+        ["hdiutil"] + args, capture_output=True, timeout=timeout
+    )
+
+
+def _attach_dmg(dmg_path: str) -> str | None:
+    """Mount a .dmg read-only and return its mount point, or None
+    when the mount failed. `hdiutil attach -plist` reports the
+    mount point as structured output, so no text parsing."""
+    try:
+        result = _hdiutil(
+            ["attach", dmg_path, "-nobrowse", "-readonly", "-plist"],
+            timeout=60,
+        )
+    except Exception:  # noqa: BLE001 - a failed mount is a deferred update
+        return None
+    if result.returncode != 0:
+        return None
+    stdout = result.stdout
+    if isinstance(stdout, str):
+        stdout = stdout.encode("utf-8")
+    try:
+        import plistlib  # noqa: PLC0415 - only needed for dmg updates
+
+        info = plistlib.loads(stdout)
+    except Exception:  # noqa: BLE001 - unparsable output is no mount
+        return None
+    for entity in info.get("system-entities", []):
+        mount = entity.get("mount-point")
+        if mount:
+            return mount
+    return None
+
+
+def _detach_dmg(mount_point: str) -> bool:
+    """Unmount a mount point, forcing it when a plain detach
+    fails. True when it came off."""
+    for args in (["detach", mount_point], ["detach", "-force", mount_point]):
+        try:
+            result = _hdiutil(args, timeout=60)
+        except Exception:  # noqa: BLE001 - try the forced detach next
+            continue
+        if result.returncode == 0:
+            return True
+    return False
+
+
+def _restore_app(backup: str, app_dir: str) -> bool:
+    """Restore a backed-up .app over a failed new one. Best effort:
+    removes any partial new .app, then copies the backup back.
+    True when the backup is back in place."""
+    try:
+        if os.path.isdir(app_dir):
+            shutil.rmtree(app_dir, ignore_errors=True)
+        shutil.copytree(backup, app_dir)
+        return True
+    except OSError:
+        return False
+
+
+def _apply_staged_dmg(install_path: str) -> str:
+    """Swap a staged `<name>.new.dmg` into place on macOS. Mounts
+    the dmg, verifies the new Belay.app's binary answers --version,
+    backs up the installed .app to `<app>.bak`, copies the new
+    .app over it, unmounts, and discards the staged dmg. Returns
+    "updated", "invalid" (bad staged file, bad new binary, or no
+    Belay.app in the dmg; nothing was changed), "deferred" (the
+    mount failed or the install could not be replaced; the staged
+    dmg is left for a later launch), or "rolled-back" (the copy or
+    the post-copy start check failed and the backup was restored).
+    The dmg is always unmounted, even on failure. The running
+    process keeps running from the old loaded binary; the new
+    version takes effect on the next launch."""
+    staged = install_path + ".new.dmg"
+    if not _verify_staged(staged):
+        _discard_staged(staged)
+        return "invalid"
+    # A new binary can migrate or drop the stores: back them up
+    # first. Best effort only; a failed backup never blocks an update.
+    try:
+        from .backups import try_backup_now  # noqa: PLC0415 - lazy, avoids a cycle
+
+        try_backup_now(data_dir())
+    except Exception:  # noqa: BLE001 - the swap goes on regardless
+        pass
+    mount = _attach_dmg(staged)
+    if mount is None:
+        return "deferred"
+    try:
+        new_app = os.path.join(mount, "Belay.app")
+        if not os.path.isdir(new_app):
+            _discard_staged(staged)
+            return "invalid"
+        new_binary = os.path.join(
+            new_app, "Contents", "MacOS", "belay"
+        )
+        if not _version_check(new_binary):
+            _discard_staged(staged)
+            return "invalid"
+        app_dir = _app_dir_for_executable(install_path)
+        backup = app_dir + ".bak"
+        if os.path.isdir(app_dir) and not os.path.exists(backup):
+            try:
+                shutil.copytree(app_dir, backup)
+            except OSError:
+                return "deferred"
+        try:
+            if os.path.isdir(app_dir):
+                shutil.rmtree(app_dir)
+            shutil.copytree(new_app, app_dir)
+        except OSError:
+            if os.path.exists(backup):
+                return (
+                    "rolled-back"
+                    if _restore_app(backup, app_dir)
+                    else "deferred"
+                )
+            return "deferred"
+        if not _version_check(
+            os.path.join(app_dir, "Contents", "MacOS", "belay")
+        ):
+            return (
+                "rolled-back"
+                if _restore_app(backup, app_dir)
+                else "deferred"
+            )
+        _discard_staged(staged)
+        return "updated"
+    finally:
+        _detach_dmg(mount)
+
+
 def apply_staged_update(install_path: str) -> str:
-    """Swap a staged `<name>.new` into place. Returns "updated" when
-    a staged file was swapped in, "none" when there was nothing
-    staged, "invalid" when the staged file failed verification (it
-    is discarded), "deferred" when the swap could not happen because
-    the install is locked (the staged file is left for a later
-    launch), and "rolled-back" when the swap happened but the new
-    file failed its start check and the backup was restored. The
-    start check runs the new file with --version and requires
-    exit 0. A backup of the current install is made first when none
-    exists, so a failed swap never leaves the user with no working
-    binary."""
+    """Swap a staged update into place. On macOS a staged
+    `<name>.new.dmg` takes the dmg flow (see _apply_staged_dmg);
+    otherwise a staged `<name>.new` executable is swapped in.
+    Returns "updated" when a staged file was swapped in, "none"
+    when there was nothing staged, "invalid" when the staged file
+    failed verification (it is discarded), "deferred" when the swap
+    could not happen because the install is locked (the staged file
+    is left for a later launch), and "rolled-back" when the swap
+    happened but the new file failed its start check and the backup
+    was restored. The start check runs the new file with --version
+    and requires exit 0. A backup of the current install is made
+    first when none exists, so a failed swap never leaves the user
+    with no working binary."""
+    if sys.platform == "darwin" and os.path.exists(install_path + ".new.dmg"):
+        return _apply_staged_dmg(install_path)
     staged = install_path + ".new"
     if not os.path.exists(staged):
         return "none"
@@ -249,17 +435,7 @@ def apply_staged_update(install_path: str) -> str:
         os.replace(staged, install_path)
     except OSError:
         return "deferred"
-    try:
-        import subprocess  # noqa: PLC0415 - only needed at swap time
-
-        result = subprocess.run(
-            [install_path, "--version"],
-            capture_output=True,
-            timeout=30,
-        )
-        if result.returncode != 0:
-            raise RuntimeError("--version exited %d" % result.returncode)
-    except Exception:  # noqa: BLE001 - any start failure rolls back
+    if not _version_check(install_path):
         if rollback(install_path):
             return "rolled-back"
         return "none"
