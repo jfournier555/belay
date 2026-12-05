@@ -134,6 +134,7 @@ from harness.paths import (
     ensure_data_dir,
     uses_data_dir,
 )
+from harness.secrets import get_secret, warn_env_fallback
 
 # The default LLM is Ollama, self-hosted and local: a new user gets
 # real responses out of the box with no API key. The OpenAI defaults
@@ -221,42 +222,42 @@ class Config:
             ensure_data_dir()
             load_dotenv(default_env_path())
         load_dotenv()
-        return cls(
+        config = cls(
             llm_base_url=os.environ.get(
                 "HARNESS_LLM_BASE_URL", OLLAMA_BASE_URL
             ),
-            llm_api_key=os.environ.get("HARNESS_LLM_API_KEY") or None,
+            llm_api_key=get_secret("HARNESS_LLM_API_KEY", warn=False) or None,
             llm_model=os.environ.get("HARNESS_LLM_MODEL", OLLAMA_DEFAULT_MODEL),
             router_model=os.environ.get("HARNESS_ROUTER_MODEL") or None,
             stub_mode=os.environ.get("HARNESS_STUB", "") == "1",
             salesforce_instance_url=os.environ.get("SALESFORCE_INSTANCE_URL")
             or None,
-            salesforce_access_token=os.environ.get("SALESFORCE_ACCESS_TOKEN")
+            salesforce_access_token=get_secret("SALESFORCE_ACCESS_TOKEN", warn=False)
             or None,
-            slack_bot_token=os.environ.get("SLACK_BOT_TOKEN") or None,
-            gong_access_token=os.environ.get("GONG_ACCESS_TOKEN") or None,
+            slack_bot_token=get_secret("SLACK_BOT_TOKEN", warn=False) or None,
+            gong_access_token=get_secret("GONG_ACCESS_TOKEN", warn=False) or None,
             gong_api_base_url=os.environ.get(
                 "GONG_API_BASE_URL", "https://api.gong.io/v2"
             ),
-            hubspot_access_token=os.environ.get("HUBSPOT_ACCESS_TOKEN")
+            hubspot_access_token=get_secret("HUBSPOT_ACCESS_TOKEN", warn=False)
             or None,
             hubspot_portal_id=os.environ.get("HUBSPOT_PORTAL_ID") or None,
-            gmail_client_id=os.environ.get("GMAIL_CLIENT_ID") or None,
-            gmail_client_secret=os.environ.get("GMAIL_CLIENT_SECRET")
+            gmail_client_id=get_secret("GMAIL_CLIENT_ID", warn=False) or None,
+            gmail_client_secret=get_secret("GMAIL_CLIENT_SECRET", warn=False)
             or None,
-            gmail_refresh_token=os.environ.get("GMAIL_REFRESH_TOKEN")
+            gmail_refresh_token=get_secret("GMAIL_REFRESH_TOKEN", warn=False)
             or None,
-            zoom_account_id=os.environ.get("ZOOM_ACCOUNT_ID") or None,
-            zoom_client_id=os.environ.get("ZOOM_CLIENT_ID") or None,
-            zoom_client_secret=os.environ.get("ZOOM_CLIENT_SECRET") or None,
+            zoom_account_id=get_secret("ZOOM_ACCOUNT_ID", warn=False) or None,
+            zoom_client_id=get_secret("ZOOM_CLIENT_ID", warn=False) or None,
+            zoom_client_secret=get_secret("ZOOM_CLIENT_SECRET", warn=False) or None,
             zendesk_subdomain=os.environ.get("ZENDESK_SUBDOMAIN") or None,
             zendesk_email=os.environ.get("ZENDESK_EMAIL") or None,
-            zendesk_api_token=os.environ.get("ZENDESK_API_TOKEN") or None,
-            linear_api_key=os.environ.get("LINEAR_API_KEY") or None,
-            gcal_client_id=os.environ.get("GCAL_CLIENT_ID") or None,
-            gcal_client_secret=os.environ.get("GCAL_CLIENT_SECRET")
+            zendesk_api_token=get_secret("ZENDESK_API_TOKEN", warn=False) or None,
+            linear_api_key=get_secret("LINEAR_API_KEY", warn=False) or None,
+            gcal_client_id=get_secret("GCAL_CLIENT_ID", warn=False) or None,
+            gcal_client_secret=get_secret("GCAL_CLIENT_SECRET", warn=False)
             or None,
-            gcal_refresh_token=os.environ.get("GCAL_REFRESH_TOKEN")
+            gcal_refresh_token=get_secret("GCAL_REFRESH_TOKEN", warn=False)
             or None,
             approvals_file=os.environ.get(
                 "HARNESS_APPROVALS_FILE", default_store_path("approvals.json")
@@ -286,6 +287,8 @@ class Config:
             or None,
             env_path=default_env_path(),
         )
+        warn_env_fallback()
+        return config
 
     @property
     def effective_router_model(self) -> str:

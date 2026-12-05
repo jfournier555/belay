@@ -135,7 +135,7 @@ class TestAgentsPackage(unittest.TestCase):
             self.assertTrue(hasattr(agents, name), name)
 
     def test_registry_has_all_agents(self):
-        self.assertEqual(len(agents.AGENTS), 22)
+        self.assertEqual(len(agents.AGENTS), 28)
         self.assertEqual(set(agents.AGENTS), set(agents.build_agents()))
 
 

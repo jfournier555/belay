@@ -64,25 +64,31 @@ class TestAgents(unittest.TestCase):
         self.llm = StubLLM()
         self.budget = TokenBudget(8000)
 
-    def test_twenty_agents_registered(self):
-        self.assertEqual(len(AGENTS), 22)
+    def test_twenty_three_agents_registered(self):
+        self.assertEqual(len(AGENTS), 28)
         implemented = [n for n, a in AGENTS.items() if a.implemented]
         self.assertEqual(
             sorted(implemented),
             [
                 "adoption-gaps",
                 "advocate-finder",
+                "at-risk-report",
                 "briefer",
                 "call-recap-and-commitments",
                 "case-triage",
                 "champion-change",
                 "churn-post-mortem",
+                "churn-save-plan",
                 "competitive-defense",
+                "customer-health-review",
                 "ebr-prep",
                 "escalation-manager",
                 "expansion-spotter",
                 "handoff",
+                "health-drop-diagnosis",
+                "inbox-triage",
                 "onboarding-guide",
+                "portfolio-digest",
                 "qbr-builder",
                 "renewal-desk",
                 "risk-watcher",

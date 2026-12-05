@@ -1,14 +1,14 @@
-"""The specialist agents: the twenty-two post-sales jobs the harness covers.
+"""The specialist agents: the twenty-eight post-sales jobs the harness covers.
 
-The twenty-two jobs are the post-sales jobs that matter: scout, briefer,
+The twenty-eight jobs are the post-sales jobs that matter: scout, briefer,
 onboarding guide, expansion spotter, QBR builder, advocate finder,
 renewal desk, voice-of-customer, value-finder, salesforce-updater,
 risk-watcher, escalation-manager, competitive-defense,
 stakeholder-mapper, case-triage, champion-change, handoff,
 adoption-gaps, call-recap-and-commitments, trust-repair, ebr-prep, and
-churn-post-mortem.
+churn-post-mortem, and inbox-triage.
 
-V1 implements twenty-two end to end:
+V1 implements twenty-eight end to end:
 - renewal-desk: the highest-stakes job. Gathers account health, open
   renewal opportunity, open cases, and recent Slack signals, then drafts a
   renewal plan. Ties directly to the Renewal Scorecard on jfournier.net.
@@ -147,8 +147,40 @@ V1 implements twenty-two end to end:
   successor, the departed champion at a named new company, or the
   account owner. With no evidence the draft names the gap instead of
   inventing a reason, a window, or a contact.
+- churn-save-plan: builds the save plan for an account at churn risk:
+  the outreach sequence (day 1, day 3, day 7), the escalation path,
+  and the win-back offer. Composes from risk-watcher and at-risk-report
+  drafts when they exist. With no signals the draft is a clean bill,
+  stated as such.
+- customer-health-review: a periodic health check on one account as it
+  stands now (distinct from health-drop-diagnosis, which traces a drop):
+  a harness-computed score and band, what changed since the last review,
+  the strongest and weakest areas, and the next actions. With no data
+  the draft names the gaps, never a guessed score.
+- health-drop-diagnosis: traces a health score drop back to its cause
+  (harness-computed: new high-priority case or ticket, escalation
+  language in recent messages) and names the fix per cause. With no
+  cause found the draft names what to investigate next, never a
+  guessed cause.
+- inbox-triage: sorts the inbox for an account by urgency (harness-computed:
+  escalation language or a churn threat is high, a renewal question is
+  medium, a routine check-in is low), drafts a triage brief with a
+  suggested action per message and draft first replies for the urgent
+  ones. A message matching an already-open case or ticket is flagged as
+  already handled, not re-triaged. With no new messages the draft says
+  so, stated as such.
+- at-risk-report: the deep dive on one at-risk account, distinct from
+  risk-watcher's brief: executive summary, every signal with evidence,
+  severity timeline, the save plan (immediate, this week, this month),
+  and the escalation trigger. Severity is harness-computed. With no
+  signals the draft is a clean bill, stated as such.
+- portfolio-digest: drafts a weekly digest across the whole book (not one
+  account): health distribution, movers whose health changed, at-risk
+  accounts, renewals due in the next 30 days, and the top 3 actions for
+  the week. Health figures are harness-computed. With no accounts the
+  draft says so, stated as such.
 
-All twenty-two are implemented. Every job in the harness has a working agent.
+All twenty-eight are implemented. Every job in the harness has a working agent.
 
 Every agent follows the same contract:
 1. gather() calls tools through the registry (summary-first results only).
@@ -255,6 +287,11 @@ from .adoption_gaps import (
     _rank_adoption_gaps,
 )
 
+from .at_risk_report import (
+    AtRiskReportAgent,
+    _at_risk_report_block,
+)
+
 from .advocate_finder import (
     AdvocateFinderAgent,
 )
@@ -296,6 +333,11 @@ from .case_triage import (
     _triage_first_response,
     _triage_internal_summary,
     _triage_priority,
+)
+
+from .churn_save_plan import (
+    ChurnSavePlanAgent,
+    _churn_save_plan_block,
 )
 
 from .champion_change import (
@@ -382,8 +424,39 @@ from .handoff import (
     _pending_items,
 )
 
+from .customer_health_review import (
+    CustomerHealthReviewAgent,
+    _health_review_block,
+    _health_score,
+)
+
+from .health_drop_diagnosis import (
+    HealthDropDiagnosisAgent,
+    _HEALTH_DROP_ESCALATION_WORDS,
+    _health_drop_block,
+    _health_drop_causes,
+)
+
+from .inbox_triage import (
+    InboxTriageAgent,
+    _TRIAGE_HIGH_WORDS,
+    _TRIAGE_MEDIUM_WORDS,
+    _triage_block,
+    _triage_urgency,
+)
+
 from .onboarding_guide import (
     OnboardingGuideAgent,
+)
+
+from .portfolio_digest import (
+    PortfolioDigestAgent,
+    _HEALTH_ORDER,
+    _RENEWAL_WINDOW_DAYS,
+    _coerce_accounts,
+    _health_of,
+    _parse_date,
+    _portfolio_digest_block,
 )
 
 from .qbr_builder import (
@@ -438,7 +511,7 @@ from .voice_of_customer import (
 )
 
 def build_agents() -> dict[str, Agent]:
-    """All twenty-two agents, keyed by name. All implemented."""
+    """All twenty-eight agents, keyed by name. All implemented."""
     agents: dict[str, Agent] = {
         "renewal-desk": RenewalDeskAgent(),
         "briefer": BrieferAgent(),
@@ -462,6 +535,12 @@ def build_agents() -> dict[str, Agent]:
         "trust-repair": TrustRepairAgent(),
         "ebr-prep": EBRPrepAgent(),
         "churn-post-mortem": ChurnPostMortemAgent(),
+        "inbox-triage": InboxTriageAgent(),
+        "portfolio-digest": PortfolioDigestAgent(),
+        "at-risk-report": AtRiskReportAgent(),
+        "health-drop-diagnosis": HealthDropDiagnosisAgent(),
+        "customer-health-review": CustomerHealthReviewAgent(),
+        "churn-save-plan": ChurnSavePlanAgent(),
     }
     return agents
 

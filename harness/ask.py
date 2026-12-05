@@ -1,0 +1,130 @@
+"""Ask Belay: Q&A over the gathered records, plus a one-click handoff to a draft.
+
+A question is answered from the connectors with source links; a work request
+is routed to the right agent as a draft job. Intent is keyword-based, no LLM
+call: the question/work split is cheap on purpose.
+"""
+
+import re
+from dataclasses import dataclass
+from .summarizer import TokenBudget, estimate_tokens
+from .agents.core import _gather_with_results, _build_prompt, _extract_account, _memory_context
+from .llm import LLMClient
+from .router import Router
+
+QUESTION_WORDS = ("what", "when", "where", "who", "why", "how", "is", "are", "can", "does", "did", "show", "tell", "list", "explain")
+WORK_WORDS = ("draft", "write", "prepare", "build", "create", "send", "update", "schedule", "plan", "review", "brief", "report")
+
+def classify_intent(text: str) -> str:
+    cleaned = text.strip().lower()
+    if not cleaned:
+        return "question"
+    
+    first_word = cleaned.split()[0] if cleaned.split() else ""
+    
+    if first_word in WORK_WORDS or "draft a" in cleaned or "prepare a" in cleaned or "write a" in cleaned:
+        return "work"
+    
+    if first_word in QUESTION_WORDS or cleaned.endswith("?"):
+        return "question"
+        
+    has_work_verb = any(w in cleaned for w in WORK_WORDS)
+    if not has_work_verb:
+        return "question"
+        
+    return "work"
+
+@dataclass
+class AskAnswer:
+    text: str
+    sources: list[str]
+    links: list[dict]
+    agent: str | None = None
+    confidence: str = "medium"
+
+@dataclass
+class Handoff:
+    job: dict
+    reason: str
+
+def answer_question(question: str, registry, llm, budget: TokenBudget, job: dict | None = None) -> AskAnswer:
+    job_data = dict(job or {})
+    if "text" not in job_data:
+        job_data["text"] = question
+        
+    account = _extract_account(job_data)
+    
+    potential_calls = [
+        ("salesforce_get_account", {"account": account}),
+        ("gmail_search_messages", {"query": account, "limit": 3}),
+        ("gong_search_transcripts", {"query": account, "limit": 3})
+    ]
+    
+    # _gather_with_results catches per-tool failures, so include every
+    # call; a missing tool is recorded in context, never fatal.
+    calls = list(potential_calls) if account else []
+
+    try:
+        context, sources, links, results = _gather_with_results(registry, calls, budget, job_data)
+    except Exception:
+        context, sources, links, results = {}, [], [], {}
+
+    task = f"Answer this question about the account using only the context below: {question}. Cite the source for each fact. If the context does not answer it, say so instead of guessing."
+    prompt = _build_prompt("ask", context, task)
+    
+    system_prompt = "You are Ask Belay, the Q&A side of a post-sales AI harness. Answer from the gathered records only, cite sources, and say unknown when the records do not say."
+    
+    try:
+        response_text = llm.complete(prompt, system=system_prompt)
+    except Exception:
+        response_text = "I am unable to answer this question at the moment."
+
+    router = Router()
+    route_result = router.route(job_data)
+    suggested_agent = route_result.agent if route_result and route_result.agent else None
+
+    return AskAnswer(
+        text=response_text,
+        sources=sources,
+        links=links,
+        agent=suggested_agent,
+        confidence="medium"
+    )
+
+def handoff_to_draft(question: str, answer: AskAnswer, job: dict | None = None) -> Handoff:
+    base_job = dict(job or {})
+    base_job["text"] = question
+    
+    router = Router()
+    route = router.route(base_job)
+    
+    account_val = base_job.get("account", "")
+    if not account_val and answer:
+        account_val = _extract_account(base_job)
+
+    if route and route.agent:
+        agent = route.agent
+        job_dict = {
+            "text": question,
+            "account": account_val,
+            "agent": agent,
+            "ask_context": answer.text
+        }
+        return Handoff(job=job_dict, reason="Routed to %s: %s" % (agent, route.reason))
+    else:
+        job_dict = {
+            "text": question,
+            "account": account_val,
+            "agent": "briefer",
+            "ask_context": answer.text
+        }
+        return Handoff(job=job_dict, reason="No agent matched; draft as a briefer job.")
+
+def ask(text: str, registry, llm, budget: TokenBudget, job: dict | None = None) -> tuple[str, AskAnswer | Handoff]:
+    intent = classify_intent(text)
+    if intent == "work":
+        empty_answer = AskAnswer(text="", sources=[], links=[])
+        return ("work", handoff_to_draft(text, empty_answer, job))
+    else:
+        answer = answer_question(text, registry, llm, budget, job)
+        return ("question", answer)

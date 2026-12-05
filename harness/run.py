@@ -422,6 +422,28 @@ def cmd_run(args: argparse.Namespace) -> int:
         # First run, interactively: one line pointing at setup, then
         # the run goes ahead anyway. The wizard never blocks a run.
         print_setup_hint(config, interactive=sys.stdin.isatty())
+        # First run with no LLM at all: try to set up Ollama (start
+        # it, pull the model) on an interactive terminal. A missing
+        # Ollama prints install instructions and the run continues
+        # with the stub; nothing here blocks.
+        from harness.setup import llm_available as _llm_available
+
+        if not _llm_available(config):
+            from harness.ollama import ensure_ollama
+
+            ensure_ollama(interactive=sys.stdin.isatty())
+        else:
+            # A newer release, checked at most once a day: one banner
+            # line, never a block. The check is skipped in stub mode
+            # above, where no network is wanted.
+            from harness.updater import check_for_update
+
+            release = check_for_update()
+            if release is not None:
+                print(
+                    "Update available: Belay %s. Run `belay update`."
+                    % release.get("tag_name")
+                )
     job: dict = {"text": args.text or ""}
     if args.agent:
         job["agent"] = args.agent
@@ -978,6 +1000,168 @@ def cmd_sweep(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_secrets(args: argparse.Namespace) -> int:
+    """Manage credentials in the OS keychain.
+
+    `secrets migrate` moves the credentials out of the .env file
+    into the OS keychain (macOS Keychain, Windows Credential
+    Manager, Linux Secret Service) and rewrites the file without
+    them. `secrets status` reports which secrets live in the
+    keychain and which still come from the environment. When no
+    keychain backend exists on this machine, both commands say so
+    and the .env file stays as it is."""
+    from harness.secrets import (
+        KeychainUnavailable,
+        SECRET_KEYS,
+        get_secret,
+        keychain_available,
+        migrate_env_file,
+    )
+
+    config = Config.from_env()
+    if args.action == "status":
+        if not keychain_available():
+            print("No OS keychain is available on this machine.")
+            print("Secrets still come from the .env file.")
+            return 0
+        import keyring as _keyring
+        import os as _os
+
+        from harness.secrets import SERVICE
+
+        in_keychain = []
+        in_env = []
+        for key in SECRET_KEYS:
+            try:
+                stored = _keyring.get_password(SERVICE, key)
+            except Exception:  # noqa: BLE001 - a broken read counts as absent
+                stored = None
+            if stored is not None:
+                in_keychain.append(key)
+            elif _os.environ.get(key) is not None:
+                in_env.append(key)
+        print("Keychain: %s" % (", ".join(in_keychain) or "none"))
+        print("Environment (.env): %s" % (", ".join(in_env) or "none"))
+        return 0
+    # migrate
+    try:
+        report = migrate_env_file(config.env_path)
+    except KeychainUnavailable as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if report["migrated"]:
+        print(
+            "Moved %d secret(s) to the keychain: %s"
+            % (len(report["migrated"]), ", ".join(report["migrated"]))
+        )
+        print("Removed them from %s." % config.env_path)
+    else:
+        print("No secrets found in %s to migrate." % config.env_path)
+    return 0
+
+
+def cmd_update(args: argparse.Namespace) -> int:
+    """Check for a newer Belay release and stage it.
+
+    `belay update` downloads the latest release asset, verifies its
+    SHA256 against the release's SHA256SUMS when one is present,
+    and stages it next to the running install; the swap happens on
+    the next launch, and a failed start rolls back to the backup.
+    `belay update --check` only reports whether a newer release
+    exists. A source checkout (a git repo, not a packaged binary)
+    cannot self-update: the report says so and exits 0."""
+    from harness.updater import check_for_update, fetch_latest_release, update
+
+    if args.check:
+        release = fetch_latest_release()
+        if release is None:
+            print("Could not reach GitHub to check for updates.")
+            return 1
+        from harness.updater import is_newer
+
+        if is_newer(release):
+            print(
+                "A newer Belay is available: %s. Run `belay update`."
+                % release.get("tag_name")
+            )
+        else:
+            print("Belay is up to date.")
+        return 0
+    import os as _os
+
+    if _os.path.isdir(_os.path.join(_os.getcwd(), ".git")):
+        print(
+            "This is a source checkout, not a packaged install. "
+            "Update with `git pull` instead."
+        )
+        return 0
+    report = update()
+    status = report["status"]
+    if status == "up-to-date":
+        print("Belay is up to date.")
+        return 0
+    if status == "no-release":
+        print("Could not reach GitHub to check for updates.")
+        return 1
+    if status == "no-asset":
+        print(
+            "Release %s has no asset for this platform."
+            % report.get("version")
+        )
+        return 1
+    if status == "verify-failed":
+        print(
+            "Downloaded %s failed its SHA256 check; discarded. "
+            "Nothing was changed." % report.get("version")
+        )
+        return 1
+    print(
+        "Belay %s staged. It takes effect on the next launch."
+        % report.get("version")
+    )
+    return 0
+
+
+def cmd_ask(args: argparse.Namespace) -> int:
+    """Ask Belay a question, or hand a work request to the right agent.
+
+    A question is answered from the connectors with source links; a
+    work request is routed to an agent and shown as the draft job it
+    would become (run it with `belay run --agent <name>` to queue the
+    draft). Nothing is queued and nothing is sent by `ask` itself."""
+    from harness.ask import ask
+
+    config = Config.from_env()
+    if args.stub:
+        config.stub_mode = True
+    registry = build_registry(config)
+    llm = get_llm(config)
+    budget = TokenBudget(config.effective_token_budget)
+    job: dict = {"text": args.question}
+    if args.account:
+        job["account"] = args.account
+    kind, result = ask(args.question, registry, llm, budget, job)
+    if kind == "question":
+        print(result.text)
+        if result.sources:
+            print("Sources: %s" % ", ".join(result.sources))
+        if result.links:
+            print("Source links:")
+            for link in result.links:
+                print("  %s: %s" % (link["label"], link["url"]))
+        if result.agent:
+            print(
+                "Suggested agent: %s (run `belay run --agent %s` to draft it)"
+                % (result.agent, result.agent)
+            )
+        return 0
+    print("Work request: %s" % result.reason)
+    print("Draft job: agent=%s" % result.job.get("agent", "briefer"))
+    print("Run it with: belay run --agent %s --account %s"
+          % (result.job.get("agent", "briefer"), result.job.get("account", "")))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cs-harness",
@@ -1088,6 +1272,17 @@ def build_parser() -> argparse.ArgumentParser:
     sweep_p = sub.add_parser("sweep", help="Sweep the whole book for risk, rank it, store it for the Overview page.")
     sweep_p.add_argument("--stub", action="store_true", help="Force stub mode (no creds, no network).")
     sweep_p.set_defaults(func=cmd_sweep)
+    ask_p = sub.add_parser("ask", help="Ask Belay a question, or hand a work request to the right agent.")
+    ask_p.add_argument("question", help="The question or work request.")
+    ask_p.add_argument("--account", help="The account the question is about.")
+    ask_p.add_argument("--stub", action="store_true", help="Force stub mode (no creds, no network).")
+    ask_p.set_defaults(func=cmd_ask)
+    sec_p = sub.add_parser("secrets", help="Manage credentials in the OS keychain.")
+    sec_p.add_argument("action", choices=["migrate", "status"], help="migrate moves .env secrets into the keychain; status shows where each secret lives.")
+    sec_p.set_defaults(func=cmd_secrets)
+    upd_p = sub.add_parser("update", help="Check for a newer Belay release and stage it.")
+    upd_p.add_argument("--check", action="store_true", help="Only report whether a newer release exists.")
+    upd_p.set_defaults(func=cmd_update)
     return parser
 
 

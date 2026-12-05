@@ -75,7 +75,7 @@ class _McpServerCase(unittest.TestCase):
 class TestListAgents(_McpServerCase):
     def test_lists_twenty_two_agents(self):
         result = list_agents()
-        self.assertEqual(len(result["agents"]), 22)
+        self.assertEqual(len(result["agents"]), 28)
         names = [a["name"] for a in result["agents"]]
         self.assertIn("briefer", names)
         self.assertIn("renewal-desk", names)
@@ -291,7 +291,7 @@ class TestStdioServer(_McpServerCase):
             else:
                 payload = json.loads(result["content"][0]["text"])
             agents = payload["agents"] if isinstance(payload, dict) else payload
-            self.assertEqual(len(agents), 22)
+            self.assertEqual(len(agents), 28)
         finally:
             proc.terminate()
             try:
