@@ -5,11 +5,9 @@ is routed to the right agent as a draft job. Intent is keyword-based, no LLM
 call: the question/work split is cheap on purpose.
 """
 
-import re
 from dataclasses import dataclass
 from .summarizer import TokenBudget, estimate_tokens
 from .agents.core import _gather_with_results, _build_prompt, _extract_account, _memory_context
-from .llm import LLMClient
 from .router import Router
 
 QUESTION_WORDS = ("what", "when", "where", "who", "why", "how", "is", "are", "can", "does", "did", "show", "tell", "list", "explain")
@@ -19,20 +17,22 @@ def classify_intent(text: str) -> str:
     cleaned = text.strip().lower()
     if not cleaned:
         return "question"
-    
+
     first_word = cleaned.split()[0] if cleaned.split() else ""
-    
+
     if first_word in WORK_WORDS or "draft a" in cleaned or "prepare a" in cleaned or "write a" in cleaned:
         return "work"
-    
+
+    # Work verbs anywhere in the text beat a question-word opening:
+    # "Can you update the client?" is work, not a question.
+    has_work_verb = any(w in cleaned for w in WORK_WORDS)
+    if has_work_verb:
+        return "work"
+
     if first_word in QUESTION_WORDS or cleaned.endswith("?"):
         return "question"
-        
-    has_work_verb = any(w in cleaned for w in WORK_WORDS)
-    if not has_work_verb:
-        return "question"
-        
-    return "work"
+
+    return "question"
 
 @dataclass
 class AskAnswer:

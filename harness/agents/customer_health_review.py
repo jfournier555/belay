@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from ..summarizer import TokenBudget, estimate_tokens
+from ..summarizer import estimate_tokens
 
 from .core import (
     Agent,
