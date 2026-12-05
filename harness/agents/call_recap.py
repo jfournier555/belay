@@ -622,7 +622,10 @@ class CallRecapAndCommitmentsAgent(Agent):
         if memory_text:
             context["memory"] = memory_text
         call_date = call.get("date")
-        today = _date.today()
+        # job["today"] pins the date for tests; otherwise the wall clock.
+        # Without the pin, fixture due dates go stale and "carried over"
+        # flips to "overdue" once the date passes.
+        today = job.get("today") or _date.today()
         material = " ".join(str(value) for value in context.values())
         prior = _prior_commitments(job, account)
         new_commitments = _extract_commitments(results, call, call_date)

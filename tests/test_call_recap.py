@@ -906,6 +906,10 @@ class TestCallRecapRuns(unittest.TestCase):
                 {
                     "account": "Acme Corp",
                     "approvals_file": path,
+                    # Pin today before the fixture due date (2026-12-01),
+                    # so the carried-over commitment stays "carried over"
+                    # instead of flipping to "overdue" once the date passes.
+                    "today": date(2026, 11, 30),
                 },
                 self.registry,
                 self.llm,
