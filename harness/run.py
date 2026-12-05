@@ -29,6 +29,7 @@ Usage:
     python -m harness.run escalations show <id>
     python -m harness.run escalations resolve <id> [--note "..."]
     python -m harness.run sweep [--stub]
+    python -m harness.run backup create|list|restore <path>
     python -m harness.run setup [--demo | --wizard | --clear-demo]
     python -m harness.run dashboard [--port 8000]
     python -m harness.run launch [--port 8000]
@@ -206,6 +207,9 @@ def cmd_setup(args: argparse.Namespace) -> int:
     and exits 2."""
     config = Config.from_env()
     if args.clear_demo:
+        from harness.backups import try_backup_now
+
+        try_backup_now()
         report = clear_demo(config)
         return 0
     if args.demo:
@@ -1060,6 +1064,53 @@ def cmd_secrets(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_backup(args: argparse.Namespace) -> int:
+    """Back up or restore the local JSON stores.
+
+    `backup create` zips the data dir's JSON stores into
+    backups/belay-backup-YYYYMMDD-HHMMSS.zip and keeps the last 7.
+    `backup list` shows the backups, newest first. `backup restore
+    <path>` puts a backup's stores back, after taking a safety
+    backup of the current stores first; when the safety backup
+    cannot be made, the restore is refused rather than destroying
+    the only copy."""
+    from harness.backups import BackupError, backup_now, list_backups, restore_backup
+
+    if args.action == "create":
+        try:
+            path = backup_now()
+        except BackupError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        if path is None:
+            print("Nothing to back up: no JSON stores on disk.")
+            return 0
+        print("Backup created: %s" % path)
+        return 0
+    if args.action == "list":
+        backups = list_backups()
+        if not backups:
+            print("No backups yet.")
+            return 0
+        for path, stamp, size in backups:
+            when = stamp.strftime("%Y-%m-%d %H:%M:%S") if stamp else "unknown date"
+            print("%s  %7d bytes  %s" % (when, size, path))
+        return 0
+    # restore
+    if not args.path:
+        print("backup restore needs a backup path.", file=sys.stderr)
+        return 1
+    try:
+        safety = restore_backup(args.path)
+    except BackupError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if safety:
+        print("Current stores backed up first: %s" % safety)
+    print("Restored from %s." % args.path)
+    return 0
+
+
 def cmd_update(args: argparse.Namespace) -> int:
     """Check for a newer Belay release and stage it.
 
@@ -1283,6 +1334,10 @@ def build_parser() -> argparse.ArgumentParser:
     upd_p = sub.add_parser("update", help="Check for a newer Belay release and stage it.")
     upd_p.add_argument("--check", action="store_true", help="Only report whether a newer release exists.")
     upd_p.set_defaults(func=cmd_update)
+    backup_p = sub.add_parser("backup", help="Back up or restore the local JSON stores.")
+    backup_p.add_argument("action", choices=["create", "list", "restore"], help="create makes a backup, list shows them, restore puts one back.")
+    backup_p.add_argument("path", nargs="?", help="Backup path, for restore.")
+    backup_p.set_defaults(func=cmd_backup)
     return parser
 
 

@@ -237,6 +237,14 @@ def apply_staged_update(install_path: str) -> str:
             shutil.copy2(install_path, backup)
         except OSError:
             return "deferred"
+    # A new binary can migrate or drop the stores: back them up
+    # first. Best effort only; a failed backup never blocks an update.
+    try:
+        from .backups import try_backup_now  # noqa: PLC0415 - lazy, avoids a cycle
+
+        try_backup_now(data_dir())
+    except Exception:  # noqa: BLE001 - the swap goes on regardless
+        pass
     try:
         os.replace(staged, install_path)
     except OSError:
