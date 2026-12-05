@@ -587,6 +587,26 @@ class TestMacDmgUpdate(unittest.TestCase):
         self.assertTrue(report["staged"].endswith(".new.dmg"))
         self.assertTrue(os.path.exists(report["staged"]))
 
+    def test_update_rejects_zip_only_release_on_macos(self):
+        # A .zip can never pass the --version check, so it must not
+        # be staged as an executable on darwin.
+        assets = [
+            {"name": "Belay-macos.zip", "browser_download_url": "https://example.invalid/Belay-macos.zip"},
+            {"name": "SHA256SUMS", "browser_download_url": "https://example.invalid/SHA256SUMS"},
+        ]
+
+        def fake(request, timeout=None):
+            url = request.full_url if hasattr(request, "full_url") else str(request)
+            if "releases/latest" in url:
+                return FakeResponse(_release("v0.21.0", assets=assets))
+            return FakeResponse(b"")
+
+        with mock.patch("sys.platform", "darwin"):
+            report = updater.update(
+                install_path=self.install, urlopen=fake
+            )
+        self.assertEqual(report["status"], "no-asset")
+
     def test_app_dir_for_executable(self):
         self.assertEqual(
             updater._app_dir_for_executable(

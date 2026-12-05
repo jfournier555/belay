@@ -473,10 +473,14 @@ def update(
         if sys.platform.startswith("win") and name.endswith(".exe"):
             asset = candidate
             break
-        if sys.platform == "darwin" and name.endswith((".dmg", ".zip")):
+        if sys.platform == "darwin" and name.endswith(".dmg"):
             asset = candidate
             break
-        if name.endswith((".tar.gz", ".zip", ".AppImage")):
+        if (
+            not sys.platform.startswith("win")
+            and sys.platform != "darwin"
+            and name.endswith((".tar.gz", ".zip", ".AppImage"))
+        ):
             asset = candidate
             break
     if asset is None:
