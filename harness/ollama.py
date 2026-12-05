@@ -250,6 +250,15 @@ def ensure_ollama(
     if not interactive:
         return False
     if not ollama_installed():
+        if env_path is not None:
+            from .ollama_discovery import (  # noqa: PLC0415 - lazy, avoids a cycle
+                integrate_discovery,
+            )
+
+            if integrate_discovery(
+                env_path, model, out=write, input_fn=input_fn
+            ):
+                return True
         if env_path is not None and prompt_for_remote_host(
             env_path, model, out=write, input_fn=input_fn
         ):
