@@ -431,7 +431,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         if not _llm_available(config):
             from harness.ollama import ensure_ollama
 
-            ensure_ollama(interactive=sys.stdin.isatty())
+            ensure_ollama(interactive=sys.stdin.isatty(), env_path=config.env_path)
         else:
             # A newer release, checked at most once a day: one banner
             # line, never a block. The check is skipped in stub mode

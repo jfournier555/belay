@@ -55,6 +55,156 @@ class TestEnsureOllama(unittest.TestCase):
         self.assertTrue(any("stub LLM" in line for line in lines))
 
 
+class TestNormalizeOllamaHost(unittest.TestCase):
+    def test_bare_ip_gets_scheme_and_port(self):
+        self.assertEqual(
+            ollama.normalize_ollama_host("192.168.1.5"),
+            "http://192.168.1.5:11434",
+        )
+
+    def test_host_port_kept(self):
+        self.assertEqual(
+            ollama.normalize_ollama_host("192.168.1.5:11434"),
+            "http://192.168.1.5:11434",
+        )
+
+    def test_full_url_with_v1_stripped(self):
+        self.assertEqual(
+            ollama.normalize_ollama_host("http://192.168.1.5:11434/v1"),
+            "http://192.168.1.5:11434",
+        )
+
+    def test_empty_is_none(self):
+        self.assertIsNone(ollama.normalize_ollama_host(""))
+        self.assertIsNone(ollama.normalize_ollama_host("   "))
+
+    def test_garbage_is_none(self):
+        self.assertIsNone(ollama.normalize_ollama_host("http://"))
+
+
+class TestPromptForRemoteHost(unittest.TestCase):
+    def _write_env(self, path):
+        import os
+
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("# Belay env\n")
+
+    def test_empty_answer_returns_false(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            env_path = d + "/.env"
+            self._write_env(env_path)
+            lines = []
+            self.assertFalse(
+                ollama.prompt_for_remote_host(
+                    env_path, out=lines.append, input_fn=lambda prompt: ""
+                )
+            )
+            with open(env_path, encoding="utf-8") as f:
+                self.assertNotIn("HARNESS_LLM_BASE_URL", f.read())
+
+    def test_unreachable_host_returns_false(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            env_path = d + "/.env"
+            self._write_env(env_path)
+            lines = []
+            with mock.patch.object(
+                ollama, "ollama_reachable", return_value=False
+            ):
+                self.assertFalse(
+                    ollama.prompt_for_remote_host(
+                        env_path,
+                        out=lines.append,
+                        input_fn=lambda prompt: "192.168.1.5",
+                    )
+                )
+            self.assertTrue(any("Could not reach" in line for line in lines))
+
+    def test_reachable_host_with_default_model_saves_base_url(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            env_path = d + "/.env"
+            self._write_env(env_path)
+            lines = []
+            with mock.patch.object(
+                ollama, "ollama_reachable", return_value=True
+            ), mock.patch.object(
+                ollama, "ollama_models", return_value=["llama3.1:8b"]
+            ):
+                self.assertTrue(
+                    ollama.prompt_for_remote_host(
+                        env_path,
+                        out=lines.append,
+                        input_fn=lambda prompt: "192.168.1.5",
+                    )
+                )
+            with open(env_path, encoding="utf-8") as f:
+                content = f.read()
+            self.assertIn(
+                "HARNESS_LLM_BASE_URL=http://192.168.1.5:11434/v1", content
+            )
+            self.assertNotIn("HARNESS_LLM_MODEL", content)
+
+    def test_reachable_host_without_default_model_uses_first_available(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            env_path = d + "/.env"
+            self._write_env(env_path)
+            lines = []
+            with mock.patch.object(
+                ollama, "ollama_reachable", return_value=True
+            ), mock.patch.object(
+                ollama, "ollama_models", return_value=["qwen3.5:4b"]
+            ):
+                self.assertTrue(
+                    ollama.prompt_for_remote_host(
+                        env_path,
+                        out=lines.append,
+                        input_fn=lambda prompt: "192.168.1.5",
+                    )
+                )
+            with open(env_path, encoding="utf-8") as f:
+                content = f.read()
+            self.assertIn(
+                "HARNESS_LLM_BASE_URL=http://192.168.1.5:11434/v1", content
+            )
+            self.assertIn("HARNESS_LLM_MODEL=qwen3.5:4b", content)
+
+    def test_ensure_ollama_asks_for_remote_host_when_local_missing(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            env_path = d + "/.env"
+            self._write_env(env_path)
+            lines = []
+
+            def reachable(url):
+                return "192.168.1.5" in url
+
+            with mock.patch.object(
+                ollama, "ollama_reachable", side_effect=reachable
+            ), mock.patch.object(
+                ollama, "ollama_installed", return_value=False
+            ), mock.patch.object(
+                ollama, "ollama_models", return_value=["llama3.1:8b"]
+            ):
+                self.assertTrue(
+                    ollama.ensure_ollama(
+                        out=lines.append,
+                        env_path=env_path,
+                        input_fn=lambda prompt: "192.168.1.5",
+                    )
+                )
+            with open(env_path, encoding="utf-8") as f:
+                self.assertIn("HARNESS_LLM_BASE_URL=", f.read())
+
+
 class TestPullModel(unittest.TestCase):
     def test_already_pulled_skips_download(self):
         with mock.patch.object(ollama, "ollama_models", return_value=["llama3.1:8b"]):

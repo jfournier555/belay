@@ -3,9 +3,12 @@
 A new user with nothing configured gets real responses out of the
 box: on the first interactive run, Belay checks whether Ollama is
 running, starts it when it is not, and pulls llama3.1:8b with a
-text progress bar. When Ollama is not installed, the flow prints
-install instructions and the run continues with the stub LLM: the
-first run never blocks on a missing Ollama.
+text progress bar. When Ollama is not installed, the flow first
+asks whether it runs on another machine on the user's network
+(a home server, another laptop) and points Belay at it when it
+does; only when the user has no Ollama anywhere does it print
+install instructions and continue with the stub LLM. The first
+run never blocks on a missing Ollama.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import time
+from urllib.parse import urlparse
 
 from .config import OLLAMA_API_BASE, OLLAMA_DEFAULT_MODEL
 from .llm import _model_pulled, ollama_models, ollama_reachable
@@ -26,6 +30,14 @@ INSTALL_INSTRUCTIONS = (
     "  macOS / Windows: https://ollama.com/download\n"
     "  Linux: curl -fsSL https://ollama.com/install.sh | sh\n"
     "Then run `belay run` again and Belay will pull llama3.1:8b for you."
+)
+
+REMOTE_HOST_PROMPT = (
+    "Ollama isn't running on this machine.\n"
+    "Is it running on another machine on your network (a home server,\n"
+    "another laptop)? Enter its address, e.g. http://192.168.1.5:11434\n"
+    "or just 192.168.1.5, or press Enter to install Ollama here instead.\n"
+    "Ollama host: "
 )
 
 
@@ -145,17 +157,91 @@ def pull_model(
     return _model_pulled(ollama_models(), model)
 
 
+def normalize_ollama_host(raw: str) -> str | None:
+    """Turn free-form user input into an Ollama API base URL
+    (scheme + host + port, no /v1 suffix). Accepts a bare IP or
+    hostname, a host:port, or a full URL. Empty input is None.
+    The default Ollama port is 11434."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    if "://" not in text:
+        text = "http://" + text
+    parsed = urlparse(text)
+    host = parsed.hostname
+    if not host:
+        return None
+    port = parsed.port or 11434
+    return "http://%s:%d" % (host, port)
+
+
+def prompt_for_remote_host(
+    env_path: str,
+    model: str = OLLAMA_DEFAULT_MODEL,
+    out=None,
+    input_fn=None,
+) -> bool:
+    """Ask the user whether Ollama runs on another machine, and
+    point Belay at it when it does. Returns True when a reachable
+    remote Ollama was found and saved to the .env file, False
+    otherwise (empty answer, unreachable host, or no models to use).
+    `input_fn` is injectable for tests; it takes the prompt and
+    returns the user's line."""
+    write = out or print
+    ask = input_fn or input
+    try:
+        raw = ask(REMOTE_HOST_PROMPT)
+    except (EOFError, KeyboardInterrupt):
+        return False
+    api_base = normalize_ollama_host(raw)
+    if api_base is None:
+        return False
+    if not ollama_reachable(api_base + "/v1"):
+        write("Could not reach Ollama at %s." % api_base)
+        return False
+    models = ollama_models(api_base)
+    updates = {"HARNESS_LLM_BASE_URL": api_base + "/v1"}
+    if _model_pulled(models, model):
+        chosen = model
+    elif models:
+        chosen = models[0]
+        updates["HARNESS_LLM_MODEL"] = chosen
+        write(
+            "%s is not pulled on that host; using %s instead."
+            % (model, chosen)
+        )
+    else:
+        chosen = model
+        write(
+            "No models pulled on that host yet; Belay will use %s "
+            "once you pull it there (`ollama pull %s`)."
+            % (model, model)
+        )
+    from .setup import write_env_values  # noqa: PLC0415 - lazy, avoids a cycle
+
+    write_env_values(env_path, updates)
+    write("Belay will use Ollama at %s (%s)." % (api_base, chosen))
+    return True
+
+
 def ensure_ollama(
     model: str = OLLAMA_DEFAULT_MODEL,
     out=None,
     interactive: bool = True,
+    env_path: str | None = None,
+    input_fn=None,
 ) -> bool:
     """The first-run flow. Returns True when Ollama is running with
     the model pulled (real responses available), False otherwise
     (the run continues with the stub LLM).
 
     Non-interactive runs never start a download: pulling a multi-GB
-    model is a user-visible step, so it only happens on a terminal."""
+    model is a user-visible step, so it only happens on a terminal.
+    When Ollama is not on this machine at all, an interactive run
+    first asks whether it runs on another machine on the network
+    and points Belay at it; only then does it fall back to install
+    instructions. `env_path` is the .env file the remote host is
+    saved to; without it the remote-host question is skipped."""
     write = out or print
     if ollama_reachable(OLLAMA_API_BASE + "/v1") and _model_pulled(
         ollama_models(), model
@@ -164,6 +250,10 @@ def ensure_ollama(
     if not interactive:
         return False
     if not ollama_installed():
+        if env_path is not None and prompt_for_remote_host(
+            env_path, model, out=write, input_fn=input_fn
+        ):
+            return True
         write(INSTALL_INSTRUCTIONS)
         return False
     write("First run: setting up the local model (Ollama, llama3.1:8b).")
