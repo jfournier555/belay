@@ -404,8 +404,6 @@ def execute_job(config: Config, job: dict):
         draft = agent.run(job, registry, llm, budget)
         if draft.text.strip():
             break
-        if budget_tokens is None:
-            break
         budget_tokens = max(1, budget_tokens // 2)
     queue = ApprovalQueue(config.approvals_file)
     item = queue.submit(

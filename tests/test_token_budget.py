@@ -426,6 +426,11 @@ class TestSweepRespectsTheEffectiveBudget(_EnvCleanCase):
         self.assertEqual(result["results"][0]["severity"], "none")
 
     def test_ollama_tiny_budget_finds_no_signals(self):
+        """Deliberate, not a regression: Ollama used to ignore the
+        configured budget (unlimited), so a tiny limit still gathered
+        signals. The v0.20.1 cap enforces the limit for local runs
+        too, so a 1-token budget leaves no room for any signal and
+        none are found. This codifies the enforcement."""
         config = self._config(OLLAMA_BASE_URL, 1)
         result = run_sweep(self._registry(config), config, today=TODAY)
         self.assertEqual(result["accounts"], 1)

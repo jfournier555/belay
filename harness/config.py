@@ -145,15 +145,16 @@ OLLAMA_API_BASE = "http://localhost:11434"
 OLLAMA_DEFAULT_MODEL = "llama3.1:8b"
 # Gathered-context cap for local Ollama runs, in estimated tokens
 # (chars / 4, the harness heuristic). Ollama's default context window
-# is 4096 tokens, and real prompts tokenize denser than the heuristic
-# (about 3 chars per token, measured Dec 5, 2026: a 12,673-char briefer
-# prompt failed with HTTP 400 while the same prompt at 9,504 chars
-# passed). The cap must also leave room for the response: qwen3.5
-# is a reasoning model, and on the failing case it spent 1,027 of the
-# remaining tokens thinking before producing any draft text, so a
-# 2,000-token cap still starved the draft to empty. 1500 estimated
-# tokens is at most ~2,100 true tokens, leaving ~2,000 for thinking
-# plus the draft (v0.20.1).
+# is 4096 tokens, and an uncapped gather can exceed it: measured Dec 5,
+# 2026, a 21,865-char briefer prompt (~5,466 estimated tokens) failed
+# with HTTP 400, and after the cap the same job succeeded with a
+# 1,331-estimated-token prompt. The cap must also leave room for the
+# response: qwen3.5 is a reasoning model, and on the failing case it
+# spent the remaining context thinking and returned an empty draft
+# (finish "length", no content), which is why execute_job retries an
+# empty draft at half the budget. 1500 estimated tokens leaves ~2,600
+# of the 4096-token window for thinking plus the draft, by the
+# heuristic (v0.20.1).
 LOCAL_CONTEXT_BUDGET_TOKENS = 1500
 OPENAI_BASE_URL = "https://api.openai.com/v1"
 OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
