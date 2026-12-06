@@ -477,7 +477,7 @@ function render(state) {
   document.getElementById("tokens").innerHTML =
     (t.unlimited
       ? '<div class="token-line">Token budget per job: <b>Unlimited</b> (local Ollama, tokens not counted)</div>'
-      : '<div class="token-line">Token budget per job: <b>' + t.budget_per_job + '</b></div>') +
+      : '<div class="token-line">Token budget per job: <b>' + t.effective_token_budget + '</b></div>') +
     '<div class="token-line">Pending drafts: <b>' + t.pending_drafts + '</b></div>' +
     '<div class="token-line">Estimated tokens in pending drafts: <b>' + t.estimated_tokens_pending + '</b> (computed from draft text)</div>' +
     '<div class="note">The queue file does not store token counts per draft; ' +

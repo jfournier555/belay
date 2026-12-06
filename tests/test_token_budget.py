@@ -1,14 +1,18 @@
 """Tests for the user-configurable per-job token limit.
 
 The limit is HARNESS_TOKEN_BUDGET (default 8000), editable in
-dashboard Settings next to the LLM choice. Local Ollama inference
-is free, so when the configured LLM is Ollama the budget is not
-enforced: gathering is unlimited. A hosted provider gets the
+dashboard Settings next to the LLM choice. The limit is about
+fitting the model's context window, not about cost: for local
+Ollama the effective budget is the configured limit capped at the
+local context budget (1500 tokens, inside Ollama's 4096-token
+default window), so a job with heavy memory can no longer build a
+prompt the model rejects (v0.20.1). A hosted provider gets the
 configured limit per job. No telemetry, no cross-job cap: this is
 only the existing per-job gathered-context budget, made
-configurable with the Ollama exemption.
+configurable.
 """
 
+import json
 import os
 import tempfile
 import unittest
@@ -19,7 +23,8 @@ from fastapi.testclient import TestClient
 
 from harness import ApprovalQueue, Config, ToolRegistry
 from harness.agents import _gather
-from harness.config import OLLAMA_BASE_URL
+from harness.agents.core import _memory_context
+from harness.config import LOCAL_CONTEXT_BUDGET_TOKENS, OLLAMA_BASE_URL
 from harness.dashboard import create_app, token_budget_state
 from harness.registry import Tool
 from harness.setup import (
@@ -28,7 +33,7 @@ from harness.setup import (
     read_env_file,
     setup_state,
 )
-from harness.summarizer import TokenBudget
+from harness.summarizer import TokenBudget, estimate_tokens
 from harness.sweep import run_sweep
 
 TODAY = date(2026, 11, 28)
@@ -84,8 +89,10 @@ class TestEffectiveTokenBudget(_EnvCleanCase):
     def test_default_limit_is_8000(self):
         self.assertEqual(Config().token_budget_per_job, 8000)
 
-    def test_default_llm_is_ollama_so_effective_is_unlimited(self):
-        self.assertIsNone(Config().effective_token_budget)
+    def test_default_llm_is_ollama_so_effective_is_the_local_cap(self):
+        self.assertEqual(
+            Config().effective_token_budget, LOCAL_CONTEXT_BUDGET_TOKENS
+        )
 
     def test_hosted_llm_gets_the_configured_limit(self):
         config = Config(
@@ -93,12 +100,14 @@ class TestEffectiveTokenBudget(_EnvCleanCase):
         )
         self.assertEqual(config.effective_token_budget, 4000)
 
-    def test_custom_ollama_host_is_unlimited(self):
+    def test_custom_ollama_host_is_capped_too(self):
         config = Config(
             llm_base_url="http://192.168.1.5:11434/v1",
             token_budget_per_job=4000,
         )
-        self.assertIsNone(config.effective_token_budget)
+        self.assertEqual(
+            config.effective_token_budget, LOCAL_CONTEXT_BUDGET_TOKENS
+        )
 
     def test_env_var_sets_the_limit(self):
         with mock.patch.dict(
@@ -113,12 +122,18 @@ class TestEffectiveTokenBudget(_EnvCleanCase):
         self.assertEqual(config.token_budget_per_job, 4000)
         self.assertEqual(config.effective_token_budget, 4000)
 
-    def test_env_var_with_ollama_is_still_unlimited(self):
+    def test_env_var_with_ollama_is_capped_not_unlimited(self):
         with mock.patch.dict(os.environ, {"HARNESS_TOKEN_BUDGET": "4000"}):
             with mock.patch("harness.config.load_dotenv"):
                 config = Config.from_env()
         self.assertEqual(config.token_budget_per_job, 4000)
-        self.assertIsNone(config.effective_token_budget)
+        self.assertEqual(
+            config.effective_token_budget, LOCAL_CONTEXT_BUDGET_TOKENS
+        )
+
+    def test_smaller_configured_limit_wins_over_the_local_cap(self):
+        config = Config(token_budget_per_job=100)
+        self.assertEqual(config.effective_token_budget, 100)
 
 
 class TestUnlimitedTokenBudget(unittest.TestCase):
@@ -170,7 +185,7 @@ class TestGatherEnforcement(unittest.TestCase):
         )
         self.assertIn("small_tool", sources)
 
-    def test_ollama_gathers_the_same_tool(self):
+    def test_ollama_enforces_the_configured_limit(self):
         config = Config(
             llm_base_url=OLLAMA_BASE_URL, token_budget_per_job=100
         )
@@ -179,7 +194,10 @@ class TestGatherEnforcement(unittest.TestCase):
             [("big_tool", {}), ("small_tool", {})],
             TokenBudget(config.effective_token_budget),
         )
-        self.assertIn("big_tool", sources)
+        self.assertNotIn("big_tool", sources)
+        self.assertIn(
+            "Skipped: would exceed the token budget.", context["big_tool"]
+        )
         self.assertIn("small_tool", sources)
 
 
@@ -189,10 +207,12 @@ class TestApplyTokenBudget(_EnvCleanCase):
             config = _temp_config(tmp)
             result = apply_token_budget(config, 4000)
             self.assertEqual(result["token_budget_per_job"], 4000)
-            # The default LLM is Ollama, so the limit is saved but not
-            # enforced: the effective budget is unlimited.
-            self.assertIsNone(result["effective_token_budget"])
-            self.assertTrue(result["unlimited"])
+            # The default LLM is Ollama, so the saved limit is capped
+            # at the local context budget.
+            self.assertEqual(
+                result["effective_token_budget"], LOCAL_CONTEXT_BUDGET_TOKENS
+            )
+            self.assertFalse(result["unlimited"])
             _lines, values = read_env_file(config.env_path)
             self.assertEqual(values["HARNESS_TOKEN_BUDGET"], "4000")
 
@@ -232,14 +252,16 @@ class TestApplyTokenBudget(_EnvCleanCase):
 
 
 class TestTokenBudgetState(unittest.TestCase):
-    def test_ollama_state_is_unlimited(self):
+    def test_ollama_state_shows_the_local_cap(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = _temp_config(tmp)
             queue = ApprovalQueue(config.approvals_file)
             state = token_budget_state(queue, config)
         self.assertEqual(state["budget_per_job"], 8000)
-        self.assertIsNone(state["effective_token_budget"])
-        self.assertTrue(state["unlimited"])
+        self.assertEqual(
+            state["effective_token_budget"], LOCAL_CONTEXT_BUDGET_TOKENS
+        )
+        self.assertFalse(state["unlimited"])
 
     def test_hosted_state_shows_the_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -275,10 +297,13 @@ class TestTokenBudgetEndpoints(_EnvCleanCase):
         )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["token_budget_per_job"], 4000)
-        self.assertTrue(res.json()["unlimited"])
+        self.assertEqual(
+            res.json()["effective_token_budget"], LOCAL_CONTEXT_BUDGET_TOKENS
+        )
+        self.assertFalse(res.json()["unlimited"])
         state = self.client.get("/api/setup").json()
         self.assertEqual(state["llm"]["token_budget_per_job"], 4000)
-        self.assertTrue(state["llm"]["token_budget_unlimited"])
+        self.assertFalse(state["llm"]["token_budget_unlimited"])
 
     def test_post_llm_with_hosted_provider_applies_the_limit(self):
         res = self.client.post(
@@ -400,25 +425,136 @@ class TestSweepRespectsTheEffectiveBudget(_EnvCleanCase):
         self.assertEqual(result["results"][0]["signal_count"], 0)
         self.assertEqual(result["results"][0]["severity"], "none")
 
-    def test_ollama_tiny_budget_finds_the_signals(self):
+    def test_ollama_tiny_budget_finds_no_signals(self):
         config = self._config(OLLAMA_BASE_URL, 1)
         result = run_sweep(self._registry(config), config, today=TODAY)
         self.assertEqual(result["accounts"], 1)
-        self.assertEqual(result["results"][0]["signal_count"], 1)
-        self.assertEqual(result["results"][0]["severity"], "high")
+        self.assertEqual(result["results"][0]["signal_count"], 0)
+        self.assertEqual(result["results"][0]["severity"], "none")
 
 
 class TestSetupStateIncludesTokenBudget(unittest.TestCase):
-    def test_state_carries_the_limit_and_the_exemption(self):
+    def test_state_carries_the_limit_and_the_local_cap(self):
         state = setup_state(Config())
         self.assertEqual(state["llm"]["token_budget_per_job"], 8000)
-        self.assertTrue(state["llm"]["token_budget_unlimited"])
+        self.assertFalse(state["llm"]["token_budget_unlimited"])
         hosted = Config(
             llm_base_url=OPENAI_BASE_URL, token_budget_per_job=4000
         )
         state = setup_state(hosted)
         self.assertEqual(state["llm"]["token_budget_per_job"], 4000)
         self.assertFalse(state["llm"]["token_budget_unlimited"])
+
+
+class TestLocalCapGuardsTheContextWindow(unittest.TestCase):
+    """v0.20.1: a briefer run built a 5,466-token prompt from bloated
+    memory and Ollama rejected it with HTTP 400 (default context
+    4096). The local cap trims memory to fit before the prompt is
+    built."""
+
+    def _bloated_memory_file(self, tmp, records=30):
+        path = os.path.join(tmp, "memory.json")
+        entries = [
+            {
+                "id": "mem-%02d" % i,
+                "account": "Acme Corp",
+                "agent": "briefer",
+                "draft_id": "appr-%02d" % i,
+                "outcome": "approved",
+                "timestamp": "2026-12-05T00:00:%02d+00:00" % i,
+                "excerpt": "x" * 600,
+            }
+            for i in range(records)
+        ]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"Acme Corp": entries}, f)
+        return path
+
+    def test_bloated_memory_is_trimmed_to_the_local_cap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._bloated_memory_file(tmp)
+            budget = TokenBudget(Config().effective_token_budget)
+            text = _memory_context(
+                {"memory_file": path}, "Acme Corp", budget
+            )
+        self.assertTrue(text)
+        self.assertLessEqual(budget.spent, LOCAL_CONTEXT_BUDGET_TOKENS)
+        # The rendered memory plus headroom for the task text, the
+        # system prompt, and the response still fits the default
+        # 4096-token context window.
+        self.assertLessEqual(estimate_tokens(text), 4096 - 800)
+        # Newest first: the latest record survives, the oldest is cut.
+        self.assertIn("00:00:29", text)
+        self.assertNotIn("00:00:00", text)
+
+    def test_local_cap_leaves_room_in_the_default_context(self):
+        self.assertLessEqual(LOCAL_CONTEXT_BUDGET_TOKENS + 1000, 4096)
+
+
+class TestEmptyDraftRetry(unittest.TestCase):
+    """v0.20.1: a reasoning model can spend the whole context thinking
+    and return an empty draft. execute_job retries with half the
+    budget instead of queueing the empty draft."""
+
+    def _fake_agent(self, empty_first=True):
+        from harness.agents.core import Agent, Draft
+
+        calls = []
+
+        class _ProbeAgent(Agent):
+            name = "retry-probe"
+            display_name = "Retry Probe"
+            description = "Test-only agent."
+            keywords = []
+
+            def run(self, job, registry, llm, budget):
+                calls.append(budget.max_tokens)
+                if empty_first and len(calls) == 1:
+                    return Draft(text="   ", agent=self.name, job=job)
+                if empty_first:
+                    return Draft(
+                        text="real draft", agent=self.name, job=job
+                    )
+                return Draft(text="", agent=self.name, job=job)
+
+        return _ProbeAgent(), calls
+
+    def test_empty_first_draft_retries_with_half_the_budget(self):
+        from harness.run import AGENTS, execute_job
+
+        agent, calls = self._fake_agent(empty_first=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            config = _temp_config(tmp, token_budget_per_job=100)
+            with mock.patch.dict(AGENTS, {"retry-probe": agent}):
+                item, draft, _agent, _route = execute_job(
+                    config,
+                    {
+                        "text": "probe",
+                        "agent": "retry-probe",
+                        "account": "Acme Corp",
+                    },
+                )
+        self.assertEqual(draft.text, "real draft")
+        self.assertEqual(item.draft, "real draft")
+        self.assertEqual(calls, [100, 50])
+
+    def test_persistent_empty_draft_gives_up_after_two_retries(self):
+        from harness.run import AGENTS, execute_job
+
+        agent, calls = self._fake_agent(empty_first=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            config = _temp_config(tmp, token_budget_per_job=100)
+            with mock.patch.dict(AGENTS, {"retry-probe": agent}):
+                item, draft, _agent, _route = execute_job(
+                    config,
+                    {
+                        "text": "probe",
+                        "agent": "retry-probe",
+                        "account": "Acme Corp",
+                    },
+                )
+        self.assertEqual(draft.text, "")
+        self.assertEqual(calls, [100, 50, 25])
 
 
 if __name__ == "__main__":

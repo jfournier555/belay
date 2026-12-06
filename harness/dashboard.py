@@ -255,8 +255,9 @@ def token_budget_state(queue: ApprovalQueue, config: Config) -> dict:
     The per-job budget comes from the config (default 8000). The token
     estimate is computed live from the pending drafts' text; the queue
     file does not store token counts, so nothing is claimed that was
-    not measured here. When the LLM is local Ollama the budget is
-    unlimited: local inference is free, so tokens are not counted.
+    not measured here. For local Ollama the effective budget is the
+    configured limit capped at the local context budget, so gathering
+    stays inside the model's context window.
     """
     pending = queue.list_pending()
     return {

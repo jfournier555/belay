@@ -1174,9 +1174,10 @@ def parse_token_budget(value) -> int:
 def apply_token_budget(config: Config, value) -> dict:
     """Save the per-job token limit from the dashboard: validate,
     write HARNESS_TOKEN_BUDGET to .env, reload. The value is the
-    hosted limit; local Ollama never counts tokens, so the effective
-    budget is unlimited while Ollama is the LLM. Returns the saved
-    limit and the effective state. Raises ValueError on a bad value."""
+    configured limit; for local Ollama the effective budget is that
+    limit capped at the local context budget, so gathering stays
+    inside the model's context window. Returns the saved limit and
+    the effective state. Raises ValueError on a bad value."""
     limit = parse_token_budget(value)
     write_env_values(config.env_path, {"HARNESS_TOKEN_BUDGET": str(limit)})
     new_config = _reload_config(config)

@@ -143,6 +143,18 @@ from harness.secrets import get_secret, warn_env_fallback
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
 OLLAMA_API_BASE = "http://localhost:11434"
 OLLAMA_DEFAULT_MODEL = "llama3.1:8b"
+# Gathered-context cap for local Ollama runs, in estimated tokens
+# (chars / 4, the harness heuristic). Ollama's default context window
+# is 4096 tokens, and real prompts tokenize denser than the heuristic
+# (about 3 chars per token, measured Dec 5, 2026: a 12,673-char briefer
+# prompt failed with HTTP 400 while the same prompt at 9,504 chars
+# passed). The cap must also leave room for the response: qwen3.5
+# is a reasoning model, and on the failing case it spent 1,027 of the
+# remaining tokens thinking before producing any draft text, so a
+# 2,000-token cap still starved the draft to empty. 1500 estimated
+# tokens is at most ~2,100 true tokens, leaving ~2,000 for thinking
+# plus the draft (v0.20.1).
+LOCAL_CONTEXT_BUDGET_TOKENS = 1500
 OPENAI_BASE_URL = "https://api.openai.com/v1"
 OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
 
@@ -296,18 +308,20 @@ class Config:
         return self.router_model or self.llm_model
 
     @property
-    def effective_token_budget(self) -> int | None:
-        """The per-job token budget in effect: None (unlimited) when
-        the configured LLM is local Ollama, whose inference costs
-        nothing to run; the configured HARNESS_TOKEN_BUDGET
-        otherwise. The limit is about hosted/cloud usage, so local
-        calls are never counted against it. The import is local:
-        llm.py imports the URL constants from this module, so a
-        top-level import would be circular."""
+    def effective_token_budget(self) -> int:
+        """The per-job token budget in effect: the configured
+        HARNESS_TOKEN_BUDGET for a hosted provider, and the smaller of
+        that and the local context cap for Ollama. The limit is about
+        fitting the model's context window, not about cost: local
+        inference is free, but Ollama's default context is 4096
+        tokens, so an uncapped gather can build a prompt the model
+        rejects (v0.20.1). The import is local: llm.py imports the
+        URL constants from this module, so a top-level import would be
+        circular."""
         from .llm import is_ollama_base_url
 
         if is_ollama_base_url(self.llm_base_url):
-            return None
+            return min(self.token_budget_per_job, LOCAL_CONTEXT_BUDGET_TOKENS)
         return self.token_budget_per_job
 
     def llm_configured(self) -> bool:

@@ -390,8 +390,23 @@ def execute_job(config: Config, job: dict):
         if "hourly_rate" not in job and config.loaded_hourly_rate is not None:
             job["hourly_rate"] = config.loaded_hourly_rate
             job["hourly_rate_source"] = "HARNESS_LOADED_HOURLY_RATE"
-    budget = TokenBudget(config.effective_token_budget)
-    draft = agent.run(job, registry, llm, budget)
+    # A reasoning model can spend the whole context thinking and return
+    # an empty draft (v0.20.1: qwen3.5 on a 4096-token window did
+    # exactly that, finishing "length" with no content). An empty draft
+    # is never a draft: retry with half the context budget, so the
+    # prompt shrinks and the model has room to think and answer. At
+    # most two retries; after that the empty draft is queued as before
+    # rather than failing the job.
+    budget_tokens = config.effective_token_budget
+    draft = None
+    for _attempt in range(3):
+        budget = TokenBudget(budget_tokens)
+        draft = agent.run(job, registry, llm, budget)
+        if draft.text.strip():
+            break
+        if budget_tokens is None:
+            break
+        budget_tokens = max(1, budget_tokens // 2)
     queue = ApprovalQueue(config.approvals_file)
     item = queue.submit(
         agent=agent.name,
