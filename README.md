@@ -1,6 +1,6 @@
 # Belay
 
-**A post sales AI harness.** Current version: **v0.20.0**, 28 agents, 10 connectors, 1274 tests, all passing.
+**A post sales AI harness.** Current version: **v0.20.1**, 28 agents, 10 connectors, 1279 tests, all passing.
 
 ![Belay: AI that does the post-sales busywork. Red rock mountains at golden hour.](assets/belay-banner.jpg)
 
