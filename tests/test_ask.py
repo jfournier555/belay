@@ -1,11 +1,17 @@
 """Tests for Ask Belay: intent classification, RAG answers with source
 links, and the one-click handoff to a draft job (v0.20.0).
 
+Memory from memory.json is injected into the Q&A prompt, and the
+gather covers Slack and Zoom (v0.20.4).
+
 Runs against the stub registry and stub LLM: no credentials, no
 network. The answer text comes from the stub, but the wiring (gather,
 sources, links, handoff routing) is what is under test.
 """
 
+import json
+import os
+import tempfile
 import unittest
 
 from harness.ask import AskAnswer, ask, answer_question, classify_intent, handoff_to_draft
@@ -73,6 +79,106 @@ class TestAnswerQuestion(unittest.TestCase):
         )
         self.assertIn("STUB DRAFT", answer.text)
         self.assertEqual(answer.sources, [])
+
+
+class TestAnswerQuestionMemory(unittest.TestCase):
+    """v0.20.4: the Q&A prompt carries the account's memory."""
+
+    def setUp(self):
+        self.llm = StubLLM()
+        self.budget = TokenBudget(None)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _memory_path(self, account="Acme Corp"):
+        path = os.path.join(self.tmp.name, "memory.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    account: [
+                        {
+                            "id": "mem-1",
+                            "account": account,
+                            "agent": "renewal-desk",
+                            "draft_id": "appr-1",
+                            "outcome": "approved",
+                            "timestamp": "2026-12-06T00:00:00+00:00",
+                            "excerpt": "MEMORY-MARKER renewal approved with a discount",
+                            "correction": "",
+                            "note": None,
+                        }
+                    ]
+                },
+                f,
+            )
+        return path
+
+    def test_memory_text_reaches_the_answer(self):
+        registry = _registry()
+        answer = answer_question(
+            "What did we decide for Acme Corp?",
+            registry,
+            self.llm,
+            self.budget,
+            {
+                "text": "What did we decide for Acme Corp?",
+                "account": "Acme Corp",
+                "memory_file": self._memory_path(),
+            },
+        )
+        self.assertIn("MEMORY-MARKER", answer.text)
+
+    def test_memory_for_another_account_is_not_leaked(self):
+        registry = _registry()
+        answer = answer_question(
+            "What did we decide for Beta Inc?",
+            registry,
+            self.llm,
+            self.budget,
+            {
+                "text": "What did we decide for Beta Inc?",
+                "account": "Beta Inc",
+                "memory_file": self._memory_path(),
+            },
+        )
+        self.assertNotIn("MEMORY-MARKER", answer.text)
+
+    def test_no_memory_file_still_answers(self):
+        registry = _registry()
+        answer = answer_question(
+            "What is the health of Acme Corp?",
+            registry,
+            self.llm,
+            self.budget,
+            {"text": "What is the health of Acme Corp?", "account": "Acme Corp"},
+        )
+        self.assertIn("STUB DRAFT", answer.text)
+
+    def test_slack_and_zoom_are_gathered(self):
+        registry = _registry()
+        registry.register(
+            Tool(
+                name="slack_search_messages",
+                description="Search Slack.",
+                handler=lambda **kw: {"matches": [{"text": "SLACK-MARKER"}]},
+            )
+        )
+        registry.register(
+            Tool(
+                name="zoom_search_transcripts",
+                description="Search Zoom.",
+                handler=lambda **kw: {"matches": [{"text": "ZOOM-MARKER"}]},
+            )
+        )
+        answer = answer_question(
+            "What is the health of Acme Corp?",
+            registry,
+            self.llm,
+            self.budget,
+            {"text": "What is the health of Acme Corp?", "account": "Acme Corp"},
+        )
+        self.assertIn("slack_search_messages", answer.sources)
+        self.assertIn("zoom_search_transcripts", answer.sources)
 
 
 class TestHandoff(unittest.TestCase):

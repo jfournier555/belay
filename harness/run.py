@@ -1246,6 +1246,9 @@ def cmd_ask(args: argparse.Namespace) -> int:
     job: dict = {"text": args.question}
     if args.account:
         job["account"] = args.account
+    # Memory travels with the job, same file the agents use: without
+    # it the Q&A path reads nothing (v0.20.4).
+    job.setdefault("memory_file", config.memory_file)
     kind, result = ask(args.question, registry, llm, budget, job)
     if kind == "question":
         print(result.text)

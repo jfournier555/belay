@@ -57,7 +57,9 @@ def answer_question(question: str, registry, llm, budget: TokenBudget, job: dict
     potential_calls = [
         ("salesforce_get_account", {"account": account}),
         ("gmail_search_messages", {"query": account, "limit": 3}),
-        ("gong_search_transcripts", {"query": account, "limit": 3})
+        ("gong_search_transcripts", {"query": account, "limit": 3}),
+        ("slack_search_messages", {"query": account, "limit": 3}),
+        ("zoom_search_transcripts", {"query": account, "limit": 3}),
     ]
     
     # _gather_with_results catches per-tool failures, so include every
@@ -68,6 +70,13 @@ def answer_question(question: str, registry, llm, budget: TokenBudget, job: dict
         context, sources, links, results = _gather_with_results(registry, calls, budget, job_data)
     except Exception:
         context, sources, links, results = {}, [], [], {}
+
+    # v0.20.4: memory the Q&A path should have read in v0.20. The
+    # account's prior drafts and approval decisions, newest first,
+    # bounded by what the budget has left after the gather.
+    memory_text = _memory_context(job_data, account, budget)
+    if memory_text:
+        context["memory"] = memory_text
 
     task = f"Answer this question about the account using only the context below: {question}. Cite the source for each fact. If the context does not answer it, say so instead of guessing."
     prompt = _build_prompt("ask", context, task)
