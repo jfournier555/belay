@@ -152,10 +152,11 @@ OLLAMA_DEFAULT_MODEL = "llama3.1:8b"
 # response: qwen3.5 is a reasoning model, and on the failing case it
 # spent the remaining context thinking and returned an empty draft
 # (finish "length", no content), which is why execute_job retries an
-# empty draft at half the budget. 1500 estimated tokens leaves ~2,600
+# empty draft at half the budget. 2000 estimated tokens leaves ~2,100
 # of the 4096-token window for thinking plus the draft, by the
-# heuristic (v0.20.1).
-LOCAL_CONTEXT_BUDGET_TOKENS = 1500
+# heuristic (v0.20.1, raised from 1500 in v0.20.4 for the memory
+# reserve in Ask Belay).
+LOCAL_CONTEXT_BUDGET_TOKENS = 2000
 OPENAI_BASE_URL = "https://api.openai.com/v1"
 OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
 

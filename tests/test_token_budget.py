@@ -4,7 +4,7 @@ The limit is HARNESS_TOKEN_BUDGET (default 8000), editable in
 dashboard Settings next to the LLM choice. The limit is about
 fitting the model's context window, not about cost: for local
 Ollama the effective budget is the configured limit capped at the
-local context budget (1500 tokens, inside Ollama's 4096-token
+local context budget (2000 tokens, inside Ollama's 4096-token
 default window), so a job with heavy memory can no longer build a
 prompt the model rejects (v0.20.1). A hosted provider gets the
 configured limit per job. No telemetry, no cross-job cap: this is
