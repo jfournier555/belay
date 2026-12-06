@@ -88,7 +88,7 @@ def linux_desktop_entry(exec_line: str, icon_path: str | None) -> str:
         "[Desktop Entry]",
         "Type=Application",
         "Name=Belay",
-        "Comment=Post-sales AI harness",
+        "Comment=Sales co-pilot",
         "Exec=%s" % exec_line,
         "Terminal=false",
         "Categories=Office;",

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Belay
-Comment=Post-sales AI harness
+Comment=Sales co-pilot
 Exec=belay launch
 Terminal=false
 Categories=Office;

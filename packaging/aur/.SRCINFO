@@ -1,5 +1,5 @@
 pkgbase = belay
-	pkgdesc = Post-sales AI harness: routing, tools, memory and approvals around the model
+	pkgdesc = Sales co-pilot: routing, tools, memory and approvals around the model
 	pkgver = 0.20.3
 	pkgrel = 1
 	url = https://github.com/jfournier555/belay

@@ -1,5 +1,5 @@
 # Maintainer: Justin Fournier
-# Belay: post-sales AI harness (binary release package).
+# Belay: sales co-pilot (binary release package).
 #
 # The PKGBUILD tracks the latest GitHub release: bump pkgver on each
 # release, pin the binary hash with `makepkg -g`, then rebuild
@@ -11,7 +11,7 @@
 pkgname=belay
 pkgver=0.20.3
 pkgrel=1
-pkgdesc="Post-sales AI harness: routing, tools, memory and approvals around the model"
+pkgdesc="Sales co-pilot: routing, tools, memory and approvals around the model"
 arch=('x86_64')
 url="https://github.com/jfournier555/belay"
 license=('MIT')

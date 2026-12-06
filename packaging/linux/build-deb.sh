@@ -46,8 +46,8 @@ Priority: optional
 Architecture: amd64
 Maintainer: Justin Fournier
 Installed-Size: $INSTALLED_SIZE
-Description: Post-sales AI harness
- Belay is a post-sales AI harness: routing, tools, memory and an
+Description: Sales co-pilot
+ Belay is a sales co-pilot: routing, tools, memory and an
  approval queue around the model, with a local dashboard. It drafts
  the renewal briefs, QBRs and risk flags, and a human approves every
  draft before it leaves the harness.

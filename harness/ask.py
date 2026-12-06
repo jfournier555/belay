@@ -72,7 +72,7 @@ def answer_question(question: str, registry, llm, budget: TokenBudget, job: dict
     task = f"Answer this question about the account using only the context below: {question}. Cite the source for each fact. If the context does not answer it, say so instead of guessing."
     prompt = _build_prompt("ask", context, task)
     
-    system_prompt = "You are Ask Belay, the Q&A side of a post-sales AI harness. Answer from the gathered records only, cite sources, and say unknown when the records do not say."
+    system_prompt = "You are Ask Belay, the Q&A side of a sales co-pilot. Answer from the gathered records only, cite sources, and say unknown when the records do not say."
     
     try:
         response_text = llm.complete(prompt, system=system_prompt)

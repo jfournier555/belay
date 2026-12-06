@@ -1,8 +1,8 @@
 # Belay
 
-**A post sales AI harness.** Current version: **v0.20.3**, 28 agents, 10 connectors, 1293 tests, all passing.
+**A sales co-pilot.** Current version: **v0.20.3**, 28 agents, 10 connectors, 1293 tests, all passing.
 
-![Belay: AI that does the post-sales busywork. Red rock mountains at golden hour.](assets/belay-banner.jpg)
+![Belay: A sales co-pilot. You pilot, Belay drafts with sources, nothing leaves without approval. Red rock mountains at golden hour.](assets/belay-banner.jpg)
 
 Post-sales is a hard climb. Every account is a steep peak: the renewal, the expansion, proving the value is real. The reps climbing them are doing it with a full book and no rope. Belay is the rope and the harness. It is everything around the model: routing, tools, memory, approvals. The model is the engine, Belay is the chassis, and the dashboard is what post sales teams operate from. It keeps you from falling while you climb,
 
