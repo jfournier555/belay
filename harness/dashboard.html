@@ -95,6 +95,15 @@
   .pill.medium { background: #332e14; color: var(--amber); }
   .pill.low { background: #1c2534; color: var(--blue); }
   .pill.none { background: #1c2534; color: var(--muted); }
+  .pill.empty { background: #331414; color: var(--red); }
+  .event .kind-warning { color: var(--red); }
+  .self-check {
+    background: #331414; border: 1px solid var(--red);
+    border-radius: 8px; padding: 12px 14px; margin-bottom: 12px;
+  }
+  .self-check h2 { margin: 0 0 6px; font-size: 14px; color: var(--red); }
+  .self-check .fail { font-size: 13px; margin-top: 4px; }
+  .self-check .note { font-size: 12px; margin-top: 4px; }
   .source .detail { color: var(--muted); font-size: 12px; }
   .agent { padding: 8px 0; border-top: 1px solid var(--line); }
   .agent:first-of-type { border-top: none; }
@@ -247,6 +256,7 @@
     <div class="note" id="prompt-result"></div>
   </div>
   <div id="first-run"></div>
+  <div id="self-check"></div>
   <section class="view active" id="view-overview">
     <section class="stats" id="stats"></section>
     <section class="stats" id="overview-stats"></section>
@@ -440,6 +450,7 @@ function render(state) {
     "v" + state.version + (state.stub_mode ? " · stub mode" : llmLabel);
   lastState = state;
   renderFirstRun(state);
+  renderSelfCheck(state);
   var s = state.stats;
   document.getElementById("stats").innerHTML =
     statCard("Accounts watched", s.accounts_watched, "distinct accounts in the queue") +
@@ -493,6 +504,25 @@ function render(state) {
       agentSelect.appendChild(opt);
     });
   }
+}
+function renderSelfCheck(state) {
+  // v0.20.3: the first-launch self-check banner. It shows only when
+  // a check failed; a passing check is silence, and a not-verified
+  // check is listed as a muted note alongside a failure, never as
+  // a scare on its own (headless Linux has no keychain by design).
+  var el = document.getElementById("self-check");
+  var sc = state.self_check;
+  if (!sc || !sc.failures) {
+    el.innerHTML = "";
+    return;
+  }
+  var rows = sc.checks.map(function (c) {
+    if (c.status === "pass") return "";
+    var cls = c.status === "fail" ? "fail" : "note";
+    return '<div class="' + cls + '"><b>' + esc(c.name) + ':</b> ' + esc(c.detail) +
+      (c.action ? ' ' + esc(c.action) : '') + '</div>';
+  }).join("");
+  el.innerHTML = '<div class="self-check"><h2>Self-check found a problem</h2>' + rows + '</div>';
 }
 function renderFirstRun(state) {
   // First run opens the setup wizard itself. The banner is only the
@@ -850,15 +880,23 @@ function queueItemHtml(item) {
   // summary, not the wall of record dicts. The server marks stub
   // drafts (item.stub); the page never string-matches the text.
   var stubBadge = item.stub ? ' <span class="pill stub">STUB</span>' : "";
+  // v0.20.3: an empty draft carries an EMPTY pill in the head and a
+  // red warning line above the (empty) draft body, visible without
+  // scrolling. The server marks empty drafts (item.empty).
+  var emptyBadge = item.empty ? ' <span class="pill empty">EMPTY</span>' : "";
+  var emptyWarning = item.empty
+    ? '<div class="form-error">Empty draft: the model returned nothing after 2 retries. ' +
+      'Re-run the job or check the LLM.</div>'
+    : "";
   var stubContext = item.stub_context
     ? '<details class="stub-context"><summary>Full context (debug)</summary>' +
       '<div class="draft">' + esc(item.stub_context) + '</div></details>'
     : "";
   return '<div class="queue-item' + (actionable ? "" : " decided") + '" data-item="' + esc(item.id) + '">' +
-    '<div class="head"><span><span class="agent-name">' + esc(item.agent) + '</span>' + stubBadge +
+    '<div class="head"><span><span class="agent-name">' + esc(item.agent) + '</span>' + stubBadge + emptyBadge +
     ' <span class="account">' + esc(item.account || "") + '</span></span>' +
     '<span class="when">' + esc(item.created_at) + ' · ' + esc(item.status) + '</span></div>' +
-    proofHtml(item) +
+    proofHtml(item) + emptyWarning +
     '<div class="draft">' + esc(item.draft) + '</div>' +
     stubContext +
     '<div class="edit-slot"></div>' +

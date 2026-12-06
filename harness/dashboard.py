@@ -61,6 +61,7 @@ from .scheduler import (
     next_run_after,
     validate_schedule,
 )
+from .selfcheck import run_self_check
 from .setup import detect_provider, is_first_run, provider_display_name, seed_demo
 from .summarizer import estimate_tokens
 from .sweep import SweepStore, run_sweep
@@ -236,6 +237,18 @@ def event_log(queue: ApprovalQueue, limit: int = 50) -> list[dict]:
                 "item_id": item.id,
             }
         )
+        # v0.20.3: an empty draft is a warning event of its own, so
+        # the log shows the failure, not just a quiet queue entry.
+        if getattr(item, "empty", False):
+            events.append(
+                {
+                    "at": item.created_at,
+                    "kind": "warning",
+                    "text": "%s drafted an empty draft (retries exhausted)"
+                    % item.agent,
+                    "item_id": item.id,
+                }
+            )
         if item.decided_at:
             events.append(
                 {
@@ -300,6 +313,8 @@ def _queue_item_dict(item) -> dict:
         "account": _extract_account(item.job),
         "job": item.job,
         "draft": summary,
+        # v0.20.3: an empty draft is flagged, never a silent row.
+        "empty": bool(getattr(item, "empty", False)),
         "stub": item.draft.startswith(StubLLM.STUB_HEADER),
         "stub_context": stub_context,
         "sources": item.sources,
@@ -381,6 +396,10 @@ def build_state(
         "first_run": is_first_run(
             config, queue, memory, schedules, escalations
         ),
+        # v0.20.3: the first-launch self-check. Computed once per
+        # process (the update check hits the network); the page
+        # shows a banner only when a check failed.
+        "self_check": run_self_check(config),
         # The setup command the user actually has: `belay setup`
         # in the packaged app, `python -m harness.run setup` from
         # source. The first-run banner and the wizard show this,

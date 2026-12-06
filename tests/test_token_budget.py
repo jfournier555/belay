@@ -541,6 +541,8 @@ class TestEmptyDraftRetry(unittest.TestCase):
                 )
         self.assertEqual(draft.text, "real draft")
         self.assertEqual(item.draft, "real draft")
+        # v0.20.3: a recovered draft is not flagged empty.
+        self.assertFalse(item.empty)
         self.assertEqual(calls, [100, 50])
 
     def test_persistent_empty_draft_gives_up_after_two_retries(self):
@@ -559,6 +561,8 @@ class TestEmptyDraftRetry(unittest.TestCase):
                     },
                 )
         self.assertEqual(draft.text, "")
+        # v0.20.3: the given-up draft is flagged empty on the item.
+        self.assertTrue(item.empty)
         self.assertEqual(calls, [100, 50, 25])
 
 

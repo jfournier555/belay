@@ -72,6 +72,43 @@ class TestApprovalQueue(unittest.TestCase):
         self.assertEqual(len(data), 1)
         self.assertEqual(data[0]["agent"], "briefer")
 
+    def test_empty_flag_round_trips(self):
+        # v0.20.3: an empty draft is flagged on the item and the
+        # flag survives a reload.
+        item = self.queue.submit(
+            "briefer", {"account": "Acme Corp"}, "", empty=True
+        )
+        self.assertTrue(item.empty)
+        reloaded = ApprovalQueue(self.tmp.name).get(item.id)
+        self.assertTrue(reloaded.empty)
+        real = self.queue.submit("briefer", {}, "draft")
+        self.assertFalse(real.empty)
+
+    def test_old_item_without_flag_derives_empty_from_draft(self):
+        # Queue files written before v0.20.3 have no "empty" key:
+        # an item whose draft text is empty is empty anyway.
+        with open(self.tmp.name, "w", encoding="utf-8") as f:
+            json.dump(
+                [
+                    {
+                        "id": "appr-oldempty",
+                        "agent": "briefer",
+                        "job": {},
+                        "draft": "",
+                    },
+                    {
+                        "id": "appr-oldreal",
+                        "agent": "briefer",
+                        "job": {},
+                        "draft": "draft",
+                    },
+                ],
+                f,
+            )
+        queue = ApprovalQueue(self.tmp.name)
+        self.assertTrue(queue.get("appr-oldempty").empty)
+        self.assertFalse(queue.get("appr-oldreal").empty)
+
 
 if __name__ == "__main__":
     unittest.main()

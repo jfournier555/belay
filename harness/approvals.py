@@ -50,6 +50,11 @@ class ApprovalItem:
     writes: list[dict] = field(default_factory=list)
     execution: list[dict] = field(default_factory=list)
     executed_at: str | None = None
+    # v0.20.3: True when the model returned nothing after all
+    # retries. The item stays queued, but it is flagged so the
+    # dashboard, the CLI, and the event log all show it as a
+    # failure, never as a draft.
+    empty: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -71,6 +76,13 @@ class ApprovalItem:
             writes=data.get("writes", []),
             execution=data.get("execution", []),
             executed_at=data.get("executed_at"),
+            # Old queue files predate the flag: an item whose draft
+            # text is empty is empty, flag or no flag.
+            empty=(
+                data["empty"]
+                if "empty" in data
+                else not data.get("draft", "").strip()
+            ),
         )
 
 
@@ -132,11 +144,14 @@ class ApprovalQueue:
         links: list[dict] | None = None,
         proof: list[dict] | None = None,
         writes: list[dict] | None = None,
+        empty: bool = False,
     ) -> ApprovalItem:
         """Put a new draft in the queue as pending. Returns the item.
 
         `writes` is the draft's write plan (v1.3.0): the ops the
-        executor runs if, and only if, a human approves the draft."""
+        executor runs if, and only if, a human approves the draft.
+        `empty` (v0.20.3) marks a draft the model failed to produce:
+        still queued, but flagged so every surface shows the failure."""
         item = ApprovalItem(
             id="appr-" + uuid.uuid4().hex[:8],
             agent=agent,
@@ -146,6 +161,7 @@ class ApprovalQueue:
             links=list(links or []),
             proof=list(proof or []),
             writes=list(writes or []),
+            empty=empty,
         )
         self._items[item.id] = item
         self._save()

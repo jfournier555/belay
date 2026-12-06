@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import shlex
 import sys
 import threading
@@ -212,6 +213,23 @@ def cmd_setup(args: argparse.Namespace) -> int:
         try_backup_now()
         report = clear_demo(config)
         return 0
+    # v0.20.3: first-launch self-check. Failures print loudly and
+    # never block setup: a pilot with a broken keychain or no
+    # network needs to know before the first run, not after it.
+    from harness.selfcheck import run_self_check
+
+    probe = run_self_check(config)
+    for check in probe["checks"]:
+        if check["status"] == "fail":
+            print(
+                "SELF-CHECK FAIL: %s: %s %s"
+                % (
+                    check["name"],
+                    check["detail"],
+                    check["action"] or "",
+                ),
+                file=sys.stderr,
+            )
     if args.demo:
         report = seed_demo(
             config, confirm=bool(args.yes), interactive=sys.stdin.isatty()
@@ -405,6 +423,10 @@ def execute_job(config: Config, job: dict):
         if draft.text.strip():
             break
         budget_tokens = max(1, budget_tokens // 2)
+    # v0.20.3: an empty draft after all retries is still queued, but
+    # LOUD: flagged on the item, warned on the CLI, and logged, so
+    # it can never again sit in the queue looking like a draft.
+    empty = not draft.text.strip()
     queue = ApprovalQueue(config.approvals_file)
     item = queue.submit(
         agent=agent.name,
@@ -414,7 +436,14 @@ def execute_job(config: Config, job: dict):
         links=draft.links,
         proof=draft.proof,
         writes=draft.writes,
+        empty=empty,
     )
+    if empty:
+        logging.getLogger(__name__).warning(
+            "%s returned an empty draft after 2 retries; queued %s as empty",
+            agent.name,
+            item.id,
+        )
     if route.agent == "escalation-manager" and job.get("escalation_records"):
         # Link the new escalation records to this draft, so approving
         # it moves them to escalated. State tracking never breaks the
@@ -498,6 +527,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 1
     print("Routed to %s (%s, %s)." % (agent.display_name, route.agent, route.reason))
     print("Draft submitted to the approval queue: %s" % item.id)
+    if item.empty:
+        # v0.20.3: an empty draft is queued, but never silently.
+        print(
+            "WARNING: %s returned an empty draft after 2 retries. It is "
+            "queued as empty (%s): re-run the job or check the LLM."
+            % (agent.display_name, item.id),
+            file=sys.stderr,
+        )
     print("Sources: %s" % (", ".join(draft.sources) or "none"))
     if draft.links:
         print("Source links:")
@@ -576,6 +613,11 @@ def cmd_approvals(args: argparse.Namespace) -> int:
         print("ID: %s" % item.id)
         print("Agent: %s" % item.agent)
         print("Status: %s" % item.status)
+        if item.empty:
+            print(
+                "WARNING: this draft is empty; the model returned "
+                "nothing after retries."
+            )
         print("Created: %s" % item.created_at)
         if item.decided_at:
             print("Decided: %s" % item.decided_at)

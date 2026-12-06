@@ -81,6 +81,22 @@ from harness.scheduler import ScheduleStore
 
 DEMO_ACCOUNT = "Acme Corp"
 
+# The demo seed runs these (agent, account) pairs (v0.20.3): the
+# Acme core four, plus one run each against a yellow and a red
+# account, so the queue shows a real book instead of one account
+# four times. The accounts come from the sample CSV (10 fictional
+# accounts across green/yellow/red). The full demo-data upgrade
+# (6-8 accounts, Monday brief centerpiece) is v0.21.0, not this.
+DEMO_RUNS = (
+    ("renewal-desk", DEMO_ACCOUNT),  # Acme Corp, green
+    ("briefer", DEMO_ACCOUNT),
+    ("risk-watcher", DEMO_ACCOUNT),
+    ("escalation-manager", DEMO_ACCOUNT),
+    ("briefer", "Cascade Logistics"),  # yellow, champion left
+    ("renewal-desk", "Ember Financial"),  # red, renewal in 30 days
+    ("risk-watcher", "Ironpeak Manufacturing"),  # red, rivals circling
+)
+
 # LLM providers the OpenAI-compatible client can actually talk to,
 # in the order the wizard lists them. Ollama first: it is the
 # default, local, no key. Each entry carries its default base URL
@@ -1332,22 +1348,24 @@ def seed_demo(
     """Fill the stores with demo data, so the dashboard shows a
     lived-in harness instead of empty views.
 
-    Runs four agents (renewal-desk, briefer, risk-watcher,
-    escalation-manager) against the stub account Acme Corp through
-    the real execution path, with the connector credentials cleared
-    so they gather stub data even when the user has real accounts
-    configured. The drafts use the default LLM chain: Ollama when
-    it is reachable (real responses), the stub when it is not, and
-    the stub fallback is said plainly in the output and labeled in
-    the drafts themselves. The Ollama check (reachable, model
-    pulled, pull offer) is the same one the setup wizard runs.
-    Then the queue is driven the way a human would: the briefer
-    draft is approved, the renewal-desk draft is edited with a
-    correction, the other two stay pending. The edit and the
-    approval are recorded as memory. A daily briefer schedule
-    (stub mode) and the escalation-manager's open escalation
-    records complete the picture. Every draft is demo data with
-    .invalid links, clearly demo.
+    Runs seven agents across three accounts (DEMO_RUNS: the Acme
+    core four plus a briefer for yellow Cascade Logistics, a
+    renewal-desk for red Ember Financial, and a risk-watcher for
+    red Ironpeak Manufacturing) through the real execution path,
+    with the connector credentials cleared so they gather stub data
+    even when the user has real accounts configured. The drafts use
+    the default LLM chain: Ollama when it is reachable (real
+    responses), the stub when it is not, and the stub fallback is
+    said plainly in the output and labeled in the drafts
+    themselves. The Ollama check (reachable, model pulled, pull
+    offer) is the same one the setup wizard runs.
+    Then the queue is driven the way a human would: the Acme
+    briefer draft is approved, the Acme renewal-desk draft is
+    edited with a correction, the other five stay pending. The edit
+    and the approval are recorded as memory. A daily briefer
+    schedule (stub mode) and the escalation-manager's open
+    escalation records complete the picture. Every draft is demo
+    data with .invalid links, clearly demo.
 
     Refuses over real data: when the stores hold records the demo
     marker does not list, seeding stops unless `confirm` is True.
@@ -1407,17 +1425,17 @@ def seed_demo(
         # cannot touch real accounts.
         demo_config = replace(demo_config, csv_accounts_file=sample_csv)
 
-    def run_agent(agent: str):
+    def run_agent(agent: str, account: str):
         item, _draft, _agent, _route = execute_job(
             demo_config,
-            {"agent": agent, "account": DEMO_ACCOUNT, "text": DEMO_ACCOUNT},
+            {"agent": agent, "account": account, "text": account},
         )
         return item
 
-    renewal = run_agent("renewal-desk")
-    briefer = run_agent("briefer")
-    risk = run_agent("risk-watcher")
-    escalation = run_agent("escalation-manager")
+    seeded = [run_agent(agent, account) for agent, account in DEMO_RUNS]
+    renewal, briefer, risk, escalation = seeded[0], seeded[1], seeded[2], seeded[3]
+    seeded_ids = {item.id for item in seeded}
+    seeded_accounts = sorted({account for _agent, account in DEMO_RUNS})
     # The queue loads once at construction, so it is built after the
     # runs: a queue built before them would not see the new drafts,
     # and saving from it would clobber them.
@@ -1448,15 +1466,20 @@ def seed_demo(
     escalations = EscalationStore(config.escalations_file)
     memory = AccountMemory(config.memory_file)
     memory_ids: dict[str, list[str]] = {}
-    for record in memory.records_for(DEMO_ACCOUNT):
-        if record.draft_id in (renewal.id, briefer.id):
-            memory_ids.setdefault(DEMO_ACCOUNT, []).append(record.id)
+    for account in seeded_accounts:
+        for record in memory.records_for(account):
+            if record.draft_id in seeded_ids:
+                memory_ids.setdefault(account, []).append(record.id)
     new_marker = {
         "seeded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "approvals": [renewal.id, briefer.id, risk.id, escalation.id],
+        "approvals": [item.id for item in seeded],
         "memory": memory_ids,
         "schedules": [schedule.id],
-        "escalations": [r.id for r in escalations.for_account(DEMO_ACCOUNT)],
+        "escalations": [
+            r.id
+            for account in seeded_accounts
+            for r in escalations.for_account(account)
+        ],
     }
     merged = {
         "seeded_at": new_marker["seeded_at"],
@@ -1476,18 +1499,19 @@ def seed_demo(
     }
     _write_marker(config, merged)
     counts = {
-        "approvals": 4,
+        "approvals": len(seeded),
         "memory": sum(len(ids) for ids in memory_ids.values()),
         "schedules": 1,
         "escalations": len(new_marker["escalations"]),
     }
     out(
         "Demo data seeded for %s: %d drafts (1 approved, 1 edited, "
-        "2 pending), %d memory record(s), 1 daily schedule, %d open "
+        "%d pending), %d memory record(s), 1 daily schedule, %d open "
         "escalation(s). Drafts are %s."
         % (
-            DEMO_ACCOUNT,
+            ", ".join(seeded_accounts),
             counts["approvals"],
+            counts["approvals"] - 2,
             counts["memory"],
             counts["escalations"],
             "real responses from Ollama"

@@ -25,8 +25,10 @@ from fastapi.testclient import TestClient
 from harness import Config
 from harness.approvals import ApprovalQueue
 from harness.dashboard import (
+    _queue_item_dict,
     build_state,
     create_app,
+    event_log,
     mcp_servers_view,
     memory_view,
     schedules_view,
@@ -424,6 +426,36 @@ class DashboardViewsTestCase(unittest.TestCase):
             "Approval queue",
         ):
             self.assertIn(label, res.text)
+
+
+class TestEmptyDraftViews(unittest.TestCase):
+    """v0.20.3: an empty draft is loud in the dashboard, not a
+    silent row."""
+
+    def test_queue_item_dict_flags_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            queue = ApprovalQueue(os.path.join(tmp, "approvals.json"))
+            empty = queue.submit(
+                "briefer", {"account": "Acme Corp"}, "", empty=True
+            )
+            real = queue.submit(
+                "briefer", {"account": "Acme Corp"}, "draft"
+            )
+            self.assertTrue(_queue_item_dict(empty)["empty"])
+            self.assertFalse(_queue_item_dict(real)["empty"])
+
+    def test_event_log_has_a_warning_event_for_empty_drafts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            queue = ApprovalQueue(os.path.join(tmp, "approvals.json"))
+            empty = queue.submit(
+                "briefer", {"account": "Acme Corp"}, "", empty=True
+            )
+            queue.submit("briefer", {"account": "Acme Corp"}, "draft")
+            events = event_log(queue)
+            warnings = [e for e in events if e["kind"] == "warning"]
+            self.assertEqual(len(warnings), 1)
+            self.assertEqual(warnings[0]["item_id"], empty.id)
+            self.assertIn("empty draft", warnings[0]["text"])
 
 
 class TestCorruptStoresDegradeToEmpty(unittest.TestCase):

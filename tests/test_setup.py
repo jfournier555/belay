@@ -269,16 +269,25 @@ class TestDemoSeed(unittest.TestCase):
         report, io = self._seed()
         self.assertEqual(report["status"], "seeded")
         self.assertFalse(report["real_drafts"])
-        self.assertEqual(report["counts"]["approvals"], 4)
+        self.assertEqual(report["counts"]["approvals"], 7)
         self.assertEqual(report["counts"]["schedules"], 1)
         self.assertGreaterEqual(report["counts"]["memory"], 1)
         self.assertGreaterEqual(report["counts"]["escalations"], 1)
         queue = ApprovalQueue(self.config.approvals_file)
         items = queue.list_all()
-        self.assertEqual(len(items), 4)
+        self.assertEqual(len(items), 7)
         statuses = sorted(item.status for item in items)
         self.assertEqual(
-            statuses, ["approved", "edited", "pending", "pending"]
+            statuses,
+            [
+                "approved",
+                "edited",
+                "pending",
+                "pending",
+                "pending",
+                "pending",
+                "pending",
+            ],
         )
         for item in items:
             self.assertIn("STUB DRAFT", item.draft)
@@ -299,6 +308,30 @@ class TestDemoSeed(unittest.TestCase):
             self.assertNotIn("STUB DRAFT", item.draft)
             self.assertIn("Real draft from Ollama", item.draft)
         self.assertIn("real responses from Ollama", io.text())
+
+    def test_seed_spans_three_accounts(self):
+        # v0.20.3: the seed shows a real book, not one account four
+        # times: Acme (green) plus a yellow and a red account.
+        report, _io = self._seed()
+        self.assertEqual(report["status"], "seeded")
+        queue = ApprovalQueue(self.config.approvals_file)
+        items = queue.list_all()
+        accounts = {item.job.get("account") for item in items}
+        self.assertEqual(
+            accounts,
+            {
+                "Acme Corp",
+                "Cascade Logistics",
+                "Ember Financial",
+                "Ironpeak Manufacturing",
+            },
+        )
+        for item in items:
+            self.assertTrue(item.draft.strip())
+        marker_path = os.path.join(self._tmpdir.name, "demo-seed.json")
+        with open(marker_path, "r", encoding="utf-8") as f:
+            marker = json.load(f)
+        self.assertEqual(len(marker["approvals"]), 7)
 
     def test_seed_ollama_up_model_missing_seeds_stub(self):
         # The server answers but the model is not pulled: the demo
@@ -321,7 +354,7 @@ class TestDemoSeed(unittest.TestCase):
         self.assertFalse(report["real_drafts"])
         queue = ApprovalQueue(self.config.approvals_file)
         items = queue.list_all()
-        self.assertEqual(len(items), 4)
+        self.assertEqual(len(items), 7)
         for item in items:
             self.assertIn("STUB DRAFT", item.draft)
         self.assertIn("stub-labeled", io.text())
@@ -353,7 +386,7 @@ class TestDemoSeed(unittest.TestCase):
         report, _io = self._seed()
         self.assertEqual(report["status"], "seeded")
         self.assertEqual(
-            len(ApprovalQueue(self.config.approvals_file).list_all()), 5
+            len(ApprovalQueue(self.config.approvals_file).list_all()), 8
         )
 
     def test_already_seeded(self):
@@ -373,7 +406,7 @@ class TestDemoSeed(unittest.TestCase):
         io = _IO([])
         report = clear_demo(self.config, out=io.out)
         self.assertEqual(report["status"], "cleared")
-        self.assertEqual(report["counts"]["approvals"], 4)
+        self.assertEqual(report["counts"]["approvals"], 7)
         remaining = ApprovalQueue(self.config.approvals_file).list_all()
         self.assertEqual(len(remaining), 1)
         self.assertEqual(remaining[0].job.get("account"), "Real Corp")
