@@ -1,6 +1,6 @@
 # Belay
 
-**A sales co-pilot.** Current version: **v0.20.3**, 28 agents, 10 connectors, 1293 tests, all passing.
+**A sales co-pilot.** Current version: **v0.20.4**, 28 agents, 10 connectors, 1297 tests, all passing.
 
 ![Belay: A sales co-pilot. You pilot, Belay drafts with sources, nothing leaves without approval. Red rock mountains at golden hour.](assets/belay-banner.jpg)
 
