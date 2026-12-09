@@ -18,6 +18,7 @@ from harness.agents import extract_links
 from harness.run import build_registry
 from harness.setup import verify_gcal
 from connectors.gcal.tools import (
+    _event_from_api,
     account_for_event,
     gcal_tools,
     get_event,
@@ -76,6 +77,44 @@ class TestStubEvents(unittest.TestCase):
             self.assertIn("start", event)
             self.assertIn("attendees", event)
             self.assertNotIn("body", event)
+
+
+class TestEventFromApi(unittest.TestCase):
+    def test_preserves_decline_signals(self):
+        # v0.20.5: status, recurringEventId, and per-attendee
+        # responseStatus survive the reduction, so
+        # filter_booked_calls can drop declined recurring instances
+        # from live connector output.
+        raw = {
+            "id": "evt-1",
+            "summary": "Weekly sync",
+            "status": "confirmed",
+            "recurringEventId": "series-1",
+            "start": {"dateTime": "2026-12-25T10:00:00-08:00"},
+            "end": {"dateTime": "2026-12-25T10:30:00-08:00"},
+            "attendees": [
+                {"email": "me@example.com", "self": True,
+                 "responseStatus": "declined"},
+                {"email": "c@example.com", "responseStatus": "accepted"},
+            ],
+        }
+        event = _event_from_api(raw)
+        self.assertEqual(event["status"], "confirmed")
+        self.assertEqual(event["recurring_event_id"], "series-1")
+        self.assertEqual(
+            event["attendees"], ["me@example.com", "c@example.com"])
+        self.assertEqual(
+            event["attendee_responses"][0],
+            {"email": "me@example.com", "response_status": "declined",
+             "self": True})
+        self.assertEqual(
+            event["attendee_responses"][1]["response_status"], "accepted")
+
+    def test_missing_signals_default_to_empty(self):
+        event = _event_from_api({"id": "evt-2", "summary": "Call"})
+        self.assertEqual(event["status"], "")
+        self.assertEqual(event["recurring_event_id"], "")
+        self.assertEqual(event["attendee_responses"], [])
 
 
 class TestAccountMatching(unittest.TestCase):
@@ -163,7 +202,7 @@ class TestRegistry(unittest.TestCase):
         names = [tool.name for tool in registry.list_tools()]
         self.assertIn("gcal_list_events", names)
         self.assertIn("gcal_get_event", names)
-        self.assertEqual(len(names), 32)
+        self.assertEqual(len(names), 34)
 
     def test_event_links_come_from_the_returned_url(self):
         result = list_events(_STUB_CONFIG, account="Acme Corp")

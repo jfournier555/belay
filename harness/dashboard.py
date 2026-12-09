@@ -33,10 +33,12 @@ same queue.
 
 from __future__ import annotations
 
+import html
 import os
+import re
 import secrets
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -46,6 +48,12 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from . import AGENTS, __version__
 from .agents import _extract_account
 from .approvals import ApprovalQueue
+from .book import (
+    EARLY_STAGES,
+    assess_opportunity_stall,
+    assess_risk,
+    filter_booked_calls,
+)
 from .config import Config
 from .escalations import EscalationStore
 from .launcher import bundled_icon_path
@@ -54,6 +62,7 @@ from .mcp_client import MCPClient, MCPServerStore
 from .memory import AccountMemory
 from .paths import cli_invocation
 from .prompt import run_prompt
+from .registry import ToolRegistry
 from .scheduler import (
     ScheduleStore,
     _parse_iso,
@@ -561,6 +570,943 @@ def mcp_servers_view(store: MCPServerStore) -> list[dict]:
     return view
 
 
+# ---------------------------------------------------------------------------
+# Help tab + first-run tour (v0.20.5)
+#
+# One markdown source (harness/assets/help.md) feeds both the Help tab
+# and the tour, so the two cannot drift apart. The Agents and
+# Connectors reference lists are rendered from the registries at
+# request time, never hardcoded, so they cannot go stale either.
+# ---------------------------------------------------------------------------
+
+_HELP_PATH = Path(__file__).with_name("assets").joinpath("help.md")
+
+# Tool-name prefix -> connector display name. Only the display names
+# are mapped here; the tool lists themselves come from the registry.
+_CONNECTOR_DISPLAY = {
+    "salesforce": "Salesforce",
+    "slack": "Slack",
+    "gong": "Gong",
+    "hubspot": "HubSpot",
+    "gmail": "Gmail",
+    "zoom": "Zoom",
+    "zendesk": "Zendesk",
+    "linear": "Linear",
+    "gcal": "Google Calendar",
+    "csv": "CSV",
+}
+
+
+def _help_slug(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+
+
+def _load_help_sections() -> list[dict]:
+    """help.md split on ## headings into [{id, title, body}]. A
+    missing or unreadable file is an empty list, never a crash:
+    the Help tab then says there is no help to show."""
+    try:
+        text = _HELP_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    sections: list[dict] = []
+    current: dict | None = None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            if current is not None:
+                sections.append(current)
+            title = line[3:].strip()
+            current = {"id": _help_slug(title), "title": title, "body": ""}
+        elif current is not None:
+            current["body"] += line + "\n"
+    if current is not None:
+        sections.append(current)
+    return sections
+
+
+def _md_inline(text: str) -> str:
+    """Inline markdown: `code`, **bold**, [text](url). The input is
+    escaped first, so raw HTML in the source can never execute."""
+    escaped = html.escape(text)
+    escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
+    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(
+        r"\[([^\]]+)\]\(([^)\s]+)\)",
+        r'<a href="\2">\1</a>',
+        escaped,
+    )
+    return escaped
+
+
+def _md_blocks(body: str) -> str:
+    """Block markdown for one help section: paragraphs, - lists,
+    1. lists, ### subheads. No new dependency: the standard library
+    is enough for the short, task-oriented source this file is."""
+    lines = (body or "").strip().splitlines()
+    out: list[str] = []
+    buf: list[str] = []
+    list_tag: str | None = None
+
+    def flush_para() -> None:
+        nonlocal buf
+        if buf:
+            out.append(
+                "<p>"
+                + _md_inline(" ".join(b.strip() for b in buf))
+                + "</p>"
+            )
+            buf = []
+
+    def close_list() -> None:
+        nonlocal list_tag
+        if list_tag is not None:
+            out.append("</%s>" % list_tag)
+            list_tag = None
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("### "):
+            flush_para()
+            close_list()
+            out.append("<h3>" + _md_inline(stripped[4:].strip()) + "</h3>")
+        elif stripped.startswith("- "):
+            flush_para()
+            if list_tag != "ul":
+                close_list()
+                out.append("<ul>")
+                list_tag = "ul"
+            out.append("<li>" + _md_inline(stripped[2:].strip()) + "</li>")
+        elif re.match(r"^\d+\.\s", stripped):
+            flush_para()
+            if list_tag != "ol":
+                close_list()
+                out.append("<ol>")
+                list_tag = "ol"
+            item = re.sub(r"^\d+\.\s", "", stripped)
+            out.append("<li>" + _md_inline(item) + "</li>")
+        elif not stripped:
+            flush_para()
+            close_list()
+        else:
+            close_list()
+            buf.append(stripped)
+    flush_para()
+    close_list()
+    return "\n".join(out)
+
+
+def _tour_steps(sections: list[dict]) -> list[dict]:
+    """The ordered-list items of the Tutorial section, as
+    [{title, html}]: the same source the Help tab renders, so the
+    tour text cannot drift from the docs. The title is the first
+    **bold** span, else the text before the first colon."""
+    tutorial = next(
+        (s for s in sections if s["id"] == "tutorial"), None
+    )
+    if tutorial is None:
+        return []
+    steps: list[dict] = []
+    for line in (tutorial["body"] or "").splitlines():
+        match = re.match(r"^\d+\.\s+(.*)$", line.strip())
+        if not match:
+            continue
+        item = match.group(1).strip()
+        bold = re.match(r"^\*\*([^*]+)\*\*\s*(.*)$", item)
+        if bold:
+            title, rest = bold.group(1).strip(), bold.group(2).strip()
+        elif ": " in item:
+            title, rest = item.split(": ", 1)
+        else:
+            title, rest = item, ""
+        steps.append(
+            {
+                "title": title.rstrip("."),
+                "html": _md_inline(rest) if rest else "",
+            }
+        )
+    return steps
+
+
+def help_reference(registry: ToolRegistry) -> dict:
+    """Agents from the agent registry (AGENTS) and connectors from
+    the tool registry, grouped by tool-name prefix. Only real names
+    appear: nothing here is a hardcoded list of agents or tools."""
+    agents = [
+        {
+            "name": name,
+            "display_name": AGENTS[name].display_name,
+            "description": AGENTS[name].description,
+        }
+        for name in sorted(AGENTS)
+    ]
+    by_prefix: dict[str, list[dict]] = {}
+    for tool in registry.list_tools():
+        prefix = tool.name.split("_", 1)[0]
+        by_prefix.setdefault(prefix, []).append(
+            {"name": tool.name, "description": tool.description}
+        )
+    connectors = [
+        {
+            "name": _CONNECTOR_DISPLAY.get(
+                prefix, prefix.replace("-", " ").title()
+            ),
+            "tools": sorted(tools, key=lambda t: t["name"]),
+        }
+        for prefix, tools in sorted(by_prefix.items())
+    ]
+    return {"agents": agents, "connectors": connectors}
+
+
+def _agents_reference_html(agents: list[dict]) -> str:
+    rows = "".join(
+        "<li><b>%s</b> (%s): %s</li>"
+        % (
+            html.escape(a["display_name"]),
+            html.escape(a["name"]),
+            html.escape(a["description"]),
+        )
+        for a in agents
+    )
+    return "<ul>%s</ul>" % rows
+
+
+def _connectors_reference_html(connectors: list[dict]) -> str:
+    blocks = []
+    for conn in connectors:
+        tools = "".join(
+            "<li><code>%s</code>: %s</li>"
+            % (
+                html.escape(t["name"]),
+                html.escape(t["description"]),
+            )
+            for t in conn["tools"]
+        )
+        blocks.append(
+            "<h3>%s</h3><ul>%s</ul>"
+            % (html.escape(conn["name"]), tools)
+        )
+    return "\n".join(blocks)
+
+
+def help_sections(registry: ToolRegistry) -> list[dict]:
+    """Parsed help.md sections as [{id, title, html}]. The Agents
+    and Connectors sections get their live reference lists appended,
+    rendered from the registries at request time."""
+    ref = help_reference(registry)
+    sections = []
+    for section in _load_help_sections():
+        body_html = _md_blocks(section["body"])
+        if section["id"] == "agents":
+            body_html += _agents_reference_html(ref["agents"])
+        elif section["id"] == "connectors":
+            body_html += _connectors_reference_html(ref["connectors"])
+        sections.append(
+            {
+                "id": section["id"],
+                "title": section["title"],
+                "html": body_html,
+            }
+        )
+    return sections
+
+
+def _render_help_page(sections: list[dict]) -> str:
+    """The standalone Help page (GET /help): server-rendered nav +
+    sections + a client-side search box that filters both. No CDN,
+    no fetch: the page reads with JS off except for search."""
+    nav = "\n".join(
+        '<li><a href="#%s">%s</a></li>'
+        % (s["id"], html.escape(s["title"]))
+        for s in sections
+    )
+    body = "\n".join(
+        '<section id="%s"><h2>%s</h2>%s</section>'
+        % (s["id"], html.escape(s["title"]), s["html"])
+        for s in sections
+    )
+    if not sections:
+        body = "<p>No help is available: harness/assets/help.md is missing.</p>"
+    # Tokens, not %-formatting: the CSS and JS below are full of %
+    # characters (width: 100%), which %-formatting would misread.
+    page = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Belay help</title>
+<style>
+  body { margin: 0; background: #0b0c0e; color: #e6e9ee;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 14px; line-height: 1.45; }
+  header { padding: 18px 24px 12px; border-bottom: 1px solid #262a31; }
+  header h1 { margin: 0; font-size: 22px; }
+  header a { color: #5b9dff; }
+  .wrap { display: flex; gap: 24px; max-width: 1100px; margin: 0 auto; padding: 16px 24px; }
+  nav { flex: 0 0 200px; }
+  nav input { width: 100%; font: inherit; font-size: 13px; color: #e6e9ee;
+    background: #14161a; border: 1px solid #262a31; border-radius: 6px; padding: 7px 9px; }
+  nav ul { list-style: none; margin: 12px 0 0; padding: 0; }
+  nav li { padding: 4px 0; }
+  nav a { color: #9aa3af; text-decoration: none; }
+  nav a:hover { color: #e6e9ee; }
+  main { flex: 1; min-width: 0; }
+  main section { margin-bottom: 28px; }
+  main h2 { font-size: 18px; border-bottom: 1px solid #262a31; padding-bottom: 6px; }
+  main h3 { font-size: 15px; margin: 16px 0 6px; }
+  main a { color: #5b9dff; }
+  main code { background: #14161a; padding: 1px 5px; border-radius: 4px; }
+  main li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<header><h1>Belay help</h1><a href="/">Back to the dashboard</a></header>
+<div class="wrap">
+<nav><input id="help-search" placeholder="Search help" autocomplete="off">
+<ul id="help-nav">__HELP_NAV__</ul></nav>
+<main id="help-main">__HELP_BODY__</main>
+</div>
+<script>
+var box = document.getElementById("help-search");
+box.addEventListener("input", function () {
+  var q = box.value.trim().toLowerCase();
+  document.querySelectorAll("#help-nav li").forEach(function (li) {
+    li.style.display = !q || li.textContent.toLowerCase().indexOf(q) !== -1 ? "" : "none";
+  });
+  document.querySelectorAll("#help-main section").forEach(function (sec) {
+    sec.style.display = !q || sec.textContent.toLowerCase().indexOf(q) !== -1 ? "" : "none";
+  });
+});
+</script>
+</body>
+</html>"""
+    return page.replace("__HELP_NAV__", nav).replace("__HELP_BODY__", body)
+
+
+# ---------------------------------------------------------------------------
+# Portfolio views (v0.20.5): KPIs + Needs Attention, Effort & Time.
+#
+# Dashboard-only and read-only: the approval queue governs drafts
+# and actions, not displaying data. Computed live from the
+# book-wide opportunity query through the registry (the CRM seam),
+# never a direct Salesforce call. Schema-agnostic: no custom fields
+# anywhere; a missing value is None in the JSON (the page renders
+# it as an em dash), never invented.
+# ---------------------------------------------------------------------------
+
+_GONG_WINDOW_DAYS = 90
+_ACTIVITY_WINDOW_DAYS = 90
+# gcal_list_events caps days at 30: the Effort table's calendar
+# window is 30 days, not 90. The column label says so.
+_CALENDAR_WINDOW_DAYS = 30
+_RENEWAL_HORIZON_DAYS = 90
+
+
+def _call_tool(registry: ToolRegistry, name: str, **kwargs) -> dict:
+    """Call one registry tool and return its result dict.
+
+    The handler runs directly instead of registry.call(): the
+    summary-first path caps lists at 5 items, which would silently
+    undercount a book-wide figure. The tool still comes from the
+    registry (the same seam agents gather through); only the
+    LLM-prompt summarizer is skipped, because this result feeds
+    arithmetic, not a prompt. A missing tool or a failed call
+    returns {"error": ...}, never raises."""
+    try:
+        tool = registry.get(name)
+    except KeyError:
+        return {"error": "Unknown tool: %r" % name}
+    try:
+        if tool.handler is not None:
+            raw = tool.handler(**kwargs)
+        else:
+            raw = registry.call(name, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - reported as a gap
+        return {"error": str(exc)}
+    if isinstance(raw, dict):
+        return raw
+    return {"value": raw}
+
+
+def _parse_date(value) -> date | None:
+    """An ISO date/datetime (str, date, datetime) -> date or None.
+    Unparseable or missing is None, never an exception."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        pass
+    try:
+        return datetime.fromisoformat(text).date()
+    except ValueError:
+        return None
+
+
+def _to_amount(value) -> float | None:
+    """A numeric amount as a float, or None when it is missing or
+    not a number. Never 0 for unknown: 0 is a real amount."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _pick(raw: dict, *keys):
+    """The first of `keys` present and not None in `raw`."""
+    for key in keys:
+        if raw.get(key) is not None:
+            return raw.get(key)
+    return None
+
+
+def _normalize_opp(raw: dict) -> dict:
+    """One opportunity in the canonical lowercase shape, from
+    either the tool's lowercase records or SOQL-style capitalized
+    records (Account.Name nested). Missing values stay None."""
+    if not isinstance(raw, dict):
+        return {
+            "name": None,
+            "id": None,
+            "stage": None,
+            "amount": None,
+            "close_date": None,
+            "type": None,
+            "account_name": None,
+        }
+    account = raw.get("Account")
+    account_name = _pick(raw, "account_name")
+    if account_name is None and isinstance(account, dict):
+        account_name = _pick(account, "Name", "name")
+    if account_name is None and isinstance(raw.get("account"), str):
+        account_name = raw.get("account")
+    return {
+        "name": _pick(raw, "name", "Name"),
+        "id": _pick(raw, "id", "Id"),
+        "stage": _pick(raw, "stage", "StageName"),
+        "amount": _to_amount(_pick(raw, "amount", "Amount")),
+        "close_date": _parse_date(_pick(raw, "close_date", "CloseDate")),
+        "type": _pick(raw, "type", "Type"),
+        "account_name": account_name,
+    }
+
+
+def _load_book_opps(registry: ToolRegistry) -> tuple[list[dict], list[str]]:
+    """The whole book from salesforce_list_my_opportunities,
+    normalized. Tolerates {"opportunities": [...]} and
+    {"records": [...]}. A missing tool, an error result, or an
+    empty book is a gap, never a crash."""
+    gaps: list[str] = []
+    result = _call_tool(registry, "salesforce_list_my_opportunities")
+    if "error" in result:
+        gaps.append("Book query unavailable: %s" % result["error"])
+        return [], gaps
+    rows = result.get("opportunities")
+    if rows is None:
+        rows = result.get("records")
+    if rows is None:
+        gaps.append(
+            "Book query returned neither opportunities nor records."
+        )
+        return [], gaps
+    opps = [_normalize_opp(row) for row in rows if isinstance(row, dict)]
+    if len(opps) != len(rows):
+        gaps.append(
+            "%d book row(s) were not records and were skipped."
+            % (len(rows) - len(opps))
+        )
+    if not opps:
+        gaps.append("Book query returned no opportunities.")
+    return opps, gaps
+
+
+def _gather_account(
+    registry: ToolRegistry, account: str, today: date
+) -> tuple[dict, list[str]]:
+    """Per-account effort signals, from the real tools. Every leg
+    degrades to None with a gap; nothing is invented.
+
+    Keys: gong_minutes (int|None), gong_calls (int|None),
+    sf_events (int|None), open_high_priority_cases (int|None),
+    booked_calls (future booked calendar events), next_call (the
+    earliest booked call's start string, or None),
+    last_activity (date|None, latest Gong call or Salesforce
+    activity on or before today), calendar_ok (bool).
+
+    Last activity comes from Gong calls and Salesforce activity
+    only: the calendar tool lists upcoming events, so a calendar
+    event is a booking (the next_call_booked signal), not past
+    activity. Gong minutes are None when any call in the window
+    carries no duration, and 0 when there are no calls at all.
+    """
+    gaps: list[str] = []
+    signals: dict = {
+        "gong_minutes": None,
+        "gong_calls": None,
+        "sf_events": None,
+        "open_high_priority_cases": None,
+        "booked_calls": [],
+        "next_call": None,
+        "last_activity": None,
+        "calendar_ok": False,
+    }
+    activity_dates: list[date] = []
+
+    gong = _call_tool(
+        registry, "gong_list_calls", account=account, days=_GONG_WINDOW_DAYS
+    )
+    if "error" in gong:
+        gaps.append(
+            "Gong calls unavailable for %s: %s" % (account, gong["error"])
+        )
+    else:
+        calls = [
+            c for c in (gong.get("calls") or []) if isinstance(c, dict)
+        ]
+        window_start = today - timedelta(days=_GONG_WINDOW_DAYS)
+        total_seconds = 0.0
+        durations_missing = False
+        kept = 0
+        for call in calls:
+            started = _parse_date(call.get("started"))
+            if started is not None and not (
+                window_start <= started <= today
+            ):
+                continue
+            kept += 1
+            duration = _to_amount(call.get("duration_seconds"))
+            if duration is None:
+                durations_missing = True
+            else:
+                total_seconds += duration
+            if started is not None and started <= today:
+                activity_dates.append(started)
+        signals["gong_calls"] = kept
+        if kept == 0:
+            signals["gong_minutes"] = 0
+        elif durations_missing:
+            gaps.append(
+                "Gong calls for %s carry no durations, so Gong time "
+                "is unknown." % account
+            )
+        else:
+            signals["gong_minutes"] = int(round(total_seconds / 60))
+
+    activity = _call_tool(
+        registry, "salesforce_list_account_activity", account=account
+    )
+    if "error" in activity:
+        gaps.append(
+            "Salesforce activity unavailable for %s: %s"
+            % (account, activity["error"])
+        )
+    else:
+        acts = [
+            a
+            for a in (activity.get("activities") or [])
+            if isinstance(a, dict)
+        ]
+        window_start = today - timedelta(days=_ACTIVITY_WINDOW_DAYS)
+        count = 0
+        for act in acts:
+            act_date = _parse_date(act.get("date"))
+            if act_date is None or window_start <= act_date <= today:
+                count += 1
+            if act_date is not None and act_date <= today:
+                activity_dates.append(act_date)
+        signals["sf_events"] = count
+
+    cases = _call_tool(registry, "salesforce_list_cases", account=account)
+    if "error" in cases:
+        gaps.append(
+            "Salesforce cases unavailable for %s: %s"
+            % (account, cases["error"])
+        )
+    else:
+        high = 0
+        for case in (cases.get("cases") or []):
+            if not isinstance(case, dict):
+                continue
+            priority = str(
+                _pick(case, "priority", "Priority") or ""
+            ).strip().lower()
+            status = str(
+                _pick(case, "status", "Status") or ""
+            ).strip().lower()
+            if priority == "high" and status != "closed":
+                high += 1
+        signals["open_high_priority_cases"] = high
+
+    cal = _call_tool(
+        registry,
+        "gcal_list_events",
+        days=_CALENDAR_WINDOW_DAYS,
+        limit=20,
+        account=account,
+    )
+    if "error" in cal:
+        gaps.append(
+            "Calendar events unavailable for %s: %s"
+            % (account, cal["error"])
+        )
+    else:
+        signals["calendar_ok"] = True
+        events = [
+            e for e in (cal.get("events") or []) if isinstance(e, dict)
+        ]
+        booked = filter_booked_calls(events)
+        future = []
+        for event in booked:
+            start = _parse_date(event.get("start"))
+            if start is None or start >= today:
+                future.append((start, event))
+        dated = [(s, e) for s, e in future if s is not None]
+        signals["booked_calls"] = [e for _s, e in future]
+        if dated:
+            _earliest, event = min(dated, key=lambda pair: pair[0])
+            signals["next_call"] = event.get("start")
+
+    if activity_dates:
+        signals["last_activity"] = max(activity_dates)
+    return signals, gaps
+
+
+def _dedup_gaps(gaps: list[str]) -> list[str]:
+    """Gaps in first-seen order, duplicates dropped: the same tool
+    failing for five accounts is one gap line, not five."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for gap in gaps:
+        if gap not in seen:
+            seen.add(gap)
+            out.append(gap)
+    return out
+
+
+def _renewal_types(config: Config) -> list[str]:
+    """The configured renewal Type values, default ["Renewal"]."""
+    values = getattr(config, "renewal_type_values", None)
+    return list(values) if values else ["Renewal"]
+
+
+def _account_book(
+    opps: list[dict], renewal_types: list[str]
+) -> dict:
+    """Group normalized opps by account name (None when the opp
+    carries no account name) with the renewal/expansion sums.
+    Sums are None when no amount is known, never 0 for unknown."""
+    book: dict = {}
+    for opp in opps:
+        row = book.setdefault(
+            opp["account_name"],
+            {
+                "opportunities": [],
+                "renewal_value": None,
+                "expansion_value": None,
+                "next_renewal": None,
+            },
+        )
+        row["opportunities"].append(opp)
+    for row in book.values():
+        renewal_amounts = [
+            o["amount"]
+            for o in row["opportunities"]
+            if o["type"] in renewal_types and o["amount"] is not None
+        ]
+        if renewal_amounts:
+            row["renewal_value"] = sum(renewal_amounts)
+        expansion_amounts = [
+            o["amount"]
+            for o in row["opportunities"]
+            if o["type"] is not None
+            and o["type"] not in renewal_types
+            and o["amount"] is not None
+        ]
+        if expansion_amounts:
+            row["expansion_value"] = sum(expansion_amounts)
+        renewal_dates = [
+            o["close_date"]
+            for o in row["opportunities"]
+            if o["type"] in renewal_types and o["close_date"] is not None
+        ]
+        if renewal_dates:
+            row["next_renewal"] = min(renewal_dates)
+    return book
+
+
+def portfolio_view(
+    registry: ToolRegistry, config: Config, today: date | None = None
+) -> dict:
+    """Portfolio KPIs + Needs Attention, computed live from the
+    book query. Risk comes from harness.book.assess_risk over the
+    standard signals gathered per account; the reasons it returns
+    are the Needs Attention reasons, cited from their signals.
+    A missing value is None in the JSON (the page renders it as
+    an em dash), never invented."""
+    today = today or date.today()
+    renewal_types = _renewal_types(config)
+    gaps: list[str] = []
+    if getattr(registry, "crm", "salesforce") != "salesforce":
+        gaps.append(
+            "Registry CRM is %r, not Salesforce: the book query is "
+            "Salesforce-only." % registry.crm
+        )
+    opps, load_gaps = _load_book_opps(registry)
+    gaps.extend(load_gaps)
+    unnamed = sum(1 for o in opps if not o["account_name"])
+    if unnamed:
+        gaps.append(
+            "%d opportunit%s carr%s no account name; grouped under "
+            "an unnamed account."
+            % (
+                unnamed,
+                "y" if unnamed == 1 else "ies",
+                "ies" if unnamed == 1 else "y",
+            )
+        )
+    horizon = today + timedelta(days=_RENEWAL_HORIZON_DAYS)
+    book = _account_book(opps, renewal_types)
+
+    total_renewal: float | None = None
+    expansion_pipeline: float | None = None
+    renewals_90_count = 0
+    renewals_90_value: float | None = None
+    for opp in opps:
+        if opp["type"] in renewal_types:
+            if opp["amount"] is not None:
+                total_renewal = (total_renewal or 0) + opp["amount"]
+            if (
+                opp["close_date"] is not None
+                and today <= opp["close_date"] <= horizon
+            ):
+                renewals_90_count += 1
+                if opp["amount"] is not None:
+                    renewals_90_value = (renewals_90_value or 0) + opp[
+                        "amount"
+                    ]
+        elif opp["type"] is not None and opp["amount"] is not None:
+            expansion_pipeline = (expansion_pipeline or 0) + opp["amount"]
+
+    accounts: list[dict] = []
+    needs_attention: list[dict] = []
+    high_risk_value: float | None = None
+    high_risk_known = False
+    for name in sorted(book, key=lambda n: (n is None, n or "")):
+        row = book[name]
+        signals, sig_gaps = _gather_account(
+            registry, name or "", today
+        )
+        gaps.extend(sig_gaps)
+        last_activity = signals["last_activity"]
+        close_dates = [
+            o["close_date"]
+            for o in row["opportunities"]
+            if o["close_date"] is not None
+        ]
+        if close_dates:
+            slipped = any(d < today for d in close_dates)
+        else:
+            slipped = None
+        risk = assess_risk(
+            {
+                "last_activity_days": (
+                    (today - last_activity).days
+                    if last_activity is not None
+                    else None
+                ),
+                "close_date_slipped": slipped,
+                # No stage-movement history exists in the standard
+                # fields, so the stage-stalled signal is unknown.
+                "stage_stalled": None,
+                "open_high_priority_cases": signals[
+                    "open_high_priority_cases"
+                ],
+                "next_call_booked": (
+                    signals["next_call"] is not None
+                    if signals["calendar_ok"]
+                    else None
+                ),
+            }
+        )
+        stall_reasons: list[str] = []
+        for opp in row["opportunities"]:
+            stall = assess_opportunity_stall(
+                {
+                    "close_date": (
+                        opp["close_date"].isoformat()
+                        if opp["close_date"] is not None
+                        else None
+                    ),
+                    "stage": opp["stage"],
+                    "type": opp["type"],
+                },
+                today,
+                last_activity=last_activity,
+            )
+            for reason in stall["reasons"]:
+                if reason not in stall_reasons:
+                    stall_reasons.append(reason)
+        # Early-stage watch: a renewal still in an early stage with
+        # a close date inside 90 days, beyond the 14-day stall
+        # window assess_opportunity_stall already flags.
+        watch_reasons: list[str] = []
+        for opp in row["opportunities"]:
+            if (
+                opp["type"] in renewal_types
+                and opp["stage"] in EARLY_STAGES
+                and opp["close_date"] is not None
+                and today + timedelta(days=14)
+                < opp["close_date"]
+                <= horizon
+            ):
+                watch_reasons.append(
+                    "Renewal closes %s while still in %s."
+                    % (opp["close_date"].isoformat(), opp["stage"])
+                )
+        status = risk["status"]
+        if status == "bad":
+            high_risk_known = True
+            if row["renewal_value"] is not None:
+                high_risk_value = (high_risk_value or 0) + row[
+                    "renewal_value"
+                ]
+        accounts.append(
+            {
+                "account": name,
+                "renewal_value": row["renewal_value"],
+                "expansion_value": row["expansion_value"],
+                "next_renewal": (
+                    row["next_renewal"].isoformat()
+                    if row["next_renewal"] is not None
+                    else None
+                ),
+                "opportunity_count": len(row["opportunities"]),
+                "risk_status": status,
+                "reasons": risk["reasons"],
+                "stall_reasons": stall_reasons,
+                "watch_reasons": watch_reasons,
+            }
+        )
+        if status in ("bad", "warn"):
+            needs_attention.append(
+                {
+                    "account": name,
+                    "status": status,
+                    "reasons": risk["reasons"],
+                    "renewal_value": row["renewal_value"],
+                    "next_renewal": (
+                        row["next_renewal"].isoformat()
+                        if row["next_renewal"] is not None
+                        else None
+                    ),
+                }
+            )
+    needs_attention.sort(
+        key=lambda r: (
+            0 if r["status"] == "bad" else 1,
+            -(r["renewal_value"] or 0),
+            r["account"] or "",
+        )
+    )
+    accounts.sort(
+        key=lambda r: (
+            r["renewal_value"] is None,
+            -(r["renewal_value"] or 0),
+            r["account"] or "",
+        )
+    )
+    if not high_risk_known:
+        high_risk_value = 0
+    return {
+        "kpis": {
+            "total_renewal_value": total_renewal,
+            "high_risk_value": high_risk_value,
+            "renewals_next_90d": {
+                "count": renewals_90_count,
+                "value": renewals_90_value,
+            },
+            "expansion_pipeline": expansion_pipeline,
+        },
+        "needs_attention": needs_attention,
+        "accounts": accounts,
+        "gaps": _dedup_gaps(gaps),
+        "generated_at": datetime.now(timezone.utc).isoformat(
+            timespec="seconds"
+        ),
+        "renewal_types": renewal_types,
+    }
+
+
+def effort_view(
+    registry: ToolRegistry, config: Config, today: date | None = None
+) -> dict:
+    """Effort & Time: one sortable row per account. Renewal value
+    and next renewal from the book query; Gong time in minutes over
+    90 days; Salesforce events in 90 days; calls booked and next
+    call from the calendar (30-day window, declined recurring
+    instances excluded by filter_booked_calls). Missing values are
+    None, never invented."""
+    today = today or date.today()
+    renewal_types = _renewal_types(config)
+    gaps: list[str] = []
+    if getattr(registry, "crm", "salesforce") != "salesforce":
+        gaps.append(
+            "Registry CRM is %r, not Salesforce: the book query is "
+            "Salesforce-only." % registry.crm
+        )
+    opps, load_gaps = _load_book_opps(registry)
+    gaps.extend(load_gaps)
+    book = _account_book(opps, renewal_types)
+    rows: list[dict] = []
+    for name in sorted(book, key=lambda n: (n is None, n or "")):
+        row = book[name]
+        signals, sig_gaps = _gather_account(registry, name or "", today)
+        gaps.extend(sig_gaps)
+        rows.append(
+            {
+                "account": name,
+                "renewal_value": row["renewal_value"],
+                "next_renewal": (
+                    row["next_renewal"].isoformat()
+                    if row["next_renewal"] is not None
+                    else None
+                ),
+                "gong_minutes": signals["gong_minutes"],
+                "gong_calls": signals["gong_calls"],
+                "sf_events_90d": signals["sf_events"],
+                "calls_booked": len(signals["booked_calls"]),
+                "next_call": signals["next_call"],
+            }
+        )
+    rows.sort(
+        key=lambda r: (
+            r["renewal_value"] is None,
+            -(r["renewal_value"] or 0),
+            r["account"] or "",
+        )
+    )
+    return {
+        "rows": rows,
+        "gaps": _dedup_gaps(gaps),
+        "generated_at": datetime.now(timezone.utc).isoformat(
+            timespec="seconds"
+        ),
+        "windows": {
+            "gong_days": _GONG_WINDOW_DAYS,
+            "activity_days": _ACTIVITY_WINDOW_DAYS,
+            "calendar_days": _CALENDAR_WINDOW_DAYS,
+        },
+    }
+
+
 def _load_template() -> str:
     with open(_TEMPLATE_PATH, "r", encoding="utf-8") as f:
         return f.read()
@@ -599,6 +1545,7 @@ def create_app(
     escalations: EscalationStore | None = None,
     mcp_servers: MCPServerStore | None = None,
     wizard: OllamaSetup | None = None,
+    registry: ToolRegistry | None = None,
 ) -> FastAPI:
     """Build the dashboard app. Defaults read the live config and stores.
 
@@ -607,7 +1554,10 @@ def create_app(
     every request, so changes made from the CLI show up without a
     restart. `wizard` is the Ollama setup for the first-run wizard;
     tests inject one with a fake installer, the live app uses the
-    real commands."""
+    real commands. `registry` is the tool registry the Help tab and
+    the portfolio views read from; tests inject one with stub tools,
+    the live app builds it from the config (same builder the CLI
+    uses)."""
     cfg = config or Config.from_env()
     wiz = wizard or OllamaSetup(cfg)
     app = FastAPI(title="Belay dashboard", version=__version__)
@@ -676,12 +1626,68 @@ def create_app(
     def get_mcp_servers() -> MCPServerStore:
         return mcp_servers or MCPServerStore(cfg.mcp_servers_file)
 
+    def get_registry() -> ToolRegistry:
+        # Built on demand, not at app creation: building the
+        # registry loads the configured external MCP servers, and
+        # the state endpoint must stay fast. Tests inject one.
+        if registry is not None:
+            return registry
+        from harness.run import build_registry
+
+        return build_registry(cfg)
+
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
         # The per-launch token is injected here, replacing the
         # placeholder in the template, so the page's JS can send it
         # back. The placeholder is replaced, never shown to the user.
         return _load_template().replace("__BELAY_TOKEN__", token)
+
+    @app.get("/help", response_class=HTMLResponse)
+    def help_page() -> str:
+        # Standalone Help page (v0.20.5): the markdown rendered to
+        # HTML server-side, with the Agents and Connectors reference
+        # lists rendered from the registries at request time.
+        return _render_help_page(help_sections(get_registry()))
+
+    @app.get("/api/help")
+    def get_help() -> JSONResponse:
+        # Structured help for the dashboard Help tab and the
+        # first-run tour: sections, tour steps from the Tutorial
+        # section of the same source, and the live agent/connector
+        # reference. One source feeds tab and tour, so they cannot
+        # drift apart.
+        reg = get_registry()
+        sections = _load_help_sections()
+        ref = help_reference(reg)
+        return JSONResponse(
+            {
+                "sections": help_sections(reg),
+                "tour": _tour_steps(sections),
+                "agents": ref["agents"],
+                "connectors": ref["connectors"],
+            }
+        )
+
+    @app.get("/api/portfolio")
+    def get_portfolio() -> JSONResponse:
+        # Portfolio KPIs + Needs Attention (v0.20.5), computed live
+        # from the connectors on demand, not on the 30-second state
+        # poll: the gather is a book-wide set of tool calls, and the
+        # state endpoint must stay fast.
+        try:
+            return JSONResponse(portfolio_view(get_registry(), cfg))
+        except Exception as exc:  # noqa: BLE001 - reported, never a stack trace
+            raise HTTPException(status_code=500, detail=str(exc))
+
+    @app.get("/api/effort")
+    def get_effort() -> JSONResponse:
+        # Effort & Time table (v0.20.5), computed live like the
+        # portfolio view above.
+        try:
+            return JSONResponse(effort_view(get_registry(), cfg))
+        except Exception as exc:  # noqa: BLE001 - reported, never a stack trace
+            raise HTTPException(status_code=500, detail=str(exc))
 
     @app.get("/belay-icon.png")
     def icon() -> FileResponse:
@@ -875,6 +1881,55 @@ def create_app(
                 "known_accounts": result.get("known_accounts", []),
                 "candidates": result.get("candidates", []),
                 "example": result["example"],
+            }
+        )
+
+    @app.post("/api/ask")
+    def ask_endpoint(body: dict) -> JSONResponse:
+        # Ask Belay (v0.20.5): Q&A over the gathered records, with
+        # sources, instead of a draft. Nothing is queued and nothing
+        # is sent. `squad` runs the same question through N=3 local
+        # models with a deterministic majority vote (harness/squad.py);
+        # without it, the single configured model answers. A work
+        # request comes back as kind "work" with the draft job it
+        # would become, never queued.
+        from .ask import ask
+        from .llm import get_llm
+        from .summarizer import TokenBudget
+
+        text = str(body.get("text", "") or "").strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="Ask needs a question")
+        squad = bool(body.get("squad", False))
+        account = str(body.get("account", "") or "").strip()
+        job: dict = {"text": text, "memory_file": cfg.memory_file}
+        if account:
+            job["account"] = account
+        kind, result = ask(
+            text,
+            get_registry(),
+            get_llm(cfg),
+            TokenBudget(cfg.effective_token_budget),
+            job,
+            squad=squad,
+        )
+        if kind == "question":
+            return JSONResponse(
+                {
+                    "kind": "answer",
+                    "text": result.text,
+                    "sources": result.sources,
+                    "links": result.links,
+                    "agent": result.agent,
+                    "confidence": result.confidence,
+                    "squad": squad,
+                }
+            )
+        return JSONResponse(
+            {
+                "kind": "work",
+                "reason": result.reason,
+                "job": result.job,
             }
         )
 

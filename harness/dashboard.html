@@ -233,10 +233,13 @@
   <h1><img src="/belay-icon.png" alt="" style="height: 26px; width: 26px; vertical-align: -5px; margin-right: 6px;">Belay <span>dashboard</span></h1>
   <div class="tagline">Everything is a draft until I say send.</div>
   <div class="version" id="version"></div>
+  <button class="small" id="tour-btn">Take a Tour</button>
 </header>
 <nav id="nav">
   <button data-view="overview" class="active">Overview</button>
   <button data-view="queue">Queue</button>
+  <button data-view="portfolio">Portfolio</button>
+  <button data-view="ask">Ask</button>
   <button data-view="memory">Memory</button>
   <button data-view="schedules">Schedules</button>
   <button data-view="escalations">Escalations</button>
@@ -244,6 +247,7 @@
   <button data-view="mcp">MCP servers</button>
   <button data-view="agents">Agents</button>
   <button data-view="settings">Settings</button>
+  <button data-view="help">Help</button>
 </nav>
 <main>
   <div class="card" id="prompt-card">
@@ -290,6 +294,36 @@
     <div class="card">
       <h2>Approval queue</h2>
       <div id="queue"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-portfolio">
+    <div class="card">
+      <h2>Portfolio</h2>
+      <div class="note">Computed live from your book. Read-only: looking never needs approval and never changes anything. A missing value shows as —, never guessed.</div>
+      <div class="actions"><button class="approve small" id="portfolio-refresh">Refresh</button><span class="note" id="portfolio-generated"></span></div>
+      <section class="stats" id="portfolio-kpis"></section>
+      <div id="portfolio-gaps"></div>
+      <h2>Needs Attention</h2>
+      <div id="needs-attention"></div>
+      <h2>Effort &amp; Time</h2>
+      <div class="note">Gong time and Salesforce events cover the last 90 days; calls booked covers the next 30 days (the calendar tool's limit). Click a column header to sort.</div>
+      <div id="effort-table"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-ask">
+    <div class="card">
+      <h2>Ask Belay</h2>
+      <div class="note">Ask a question about an account and Belay answers from your tools, with sources. Nothing is queued and nothing is sent. A work request comes back as the draft job it would become, never queued.</div>
+      <form class="inline" id="ask-form">
+        <label>Account <input name="account" id="ask-account" placeholder="Acme Corp" size="20" autocomplete="off"></label>
+        <label>Question <input name="text" id="ask-text" required placeholder="What is the health of Acme Corp?" size="48" autocomplete="off"></label>
+        <label><span>&nbsp;</span><span><input type="checkbox" id="ask-squad"> Squad mode (3 local models, majority vote)</span></label>
+        <button type="submit" class="approve">Ask</button>
+      </form>
+      <div class="form-error" id="ask-error"></div>
+      <div id="ask-answer"></div>
     </div>
   </section>
 
@@ -360,6 +394,18 @@
     </div>
   </section>
 
+  <section class="view" id="view-help">
+    <div class="card">
+      <h2>Help</h2>
+      <div class="actions"><button class="approve small" id="tour-open-btn">Take a Tour</button><a href="/help" target="_blank" rel="noopener">Open as a page</a></div>
+      <input id="help-search" placeholder="Search help" autocomplete="off" style="width: 100%; margin: 10px 0;">
+      <div style="display: grid; grid-template-columns: 200px 1fr; gap: 16px; align-items: start;">
+        <div id="help-nav"></div>
+        <div id="help-content"></div>
+      </div>
+    </div>
+  </section>
+
   <section class="view" id="view-settings">
     <div class="card">
       <h2>Setup: language model</h2>
@@ -386,6 +432,18 @@
     </div>
   </section>
 </main>
+<div id="tour-modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 50;">
+  <div class="card" style="max-width: 560px; margin: 10vh auto; padding: 20px 22px;">
+    <h2 id="tour-title"></h2>
+    <div id="tour-body"></div>
+    <div class="note" id="tour-progress"></div>
+    <div class="wizard-nav" style="margin-top: 12px;">
+      <button id="tour-back">Back</button>
+      <button class="approve" id="tour-next">Next</button>
+      <button id="tour-skip">Skip tour</button>
+    </div>
+  </div>
+</div>
 <script>
 function esc(s) {
   return String(s == null ? "" : s)
@@ -451,6 +509,10 @@ function render(state) {
   lastState = state;
   renderFirstRun(state);
   renderSelfCheck(state);
+  // The first-run tour auto-shows once per browser, but never on
+  // top of the first-run setup wizard: an empty install has setup
+  // to do first, and the tour waits for a configured dashboard.
+  if (!state.first_run) maybeAutoTour();
   var s = state.stats;
   document.getElementById("stats").innerHTML =
     statCard("Accounts watched", s.accounts_watched, "distinct accounts in the queue") +
@@ -1191,6 +1253,40 @@ document.getElementById("prompt-form").addEventListener("submit", async function
   }
   loadState();
 });
+document.getElementById("ask-form").addEventListener("submit", async function (ev) {
+  ev.preventDefault();
+  var form = ev.target;
+  var errEl = document.getElementById("ask-error");
+  var resEl = document.getElementById("ask-answer");
+  var btn = form.querySelector("button[type=submit]");
+  errEl.textContent = "";
+  resEl.textContent = "";
+  var text = document.getElementById("ask-text").value.trim();
+  if (!text) { errEl.textContent = "Type a question first."; return; }
+  btn.disabled = true;
+  resEl.textContent = "Working…";
+  var res;
+  try {
+    res = await api("/api/ask",
+      { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text,
+          account: document.getElementById("ask-account").value.trim(),
+          squad: document.getElementById("ask-squad").checked }) });
+  } catch (e) { errEl.textContent = e.message; btn.disabled = false; resEl.textContent = ""; return; }
+  btn.disabled = false;
+  if (res.kind === "answer") {
+    var links = (res.links || []).map(function (l) {
+      return '<a href="' + esc(l.url) + '" target="_blank" rel="noopener">' + esc(l.label) + '</a>';
+    }).join(" ");
+    var sources = (res.sources || []).length ? '<div class="note">Sources: ' + esc(res.sources.join(", ")) + '</div>' : "";
+    var squadNote = res.squad ? ' <span class="pill">SQUAD</span>' : "";
+    resEl.innerHTML = esc(res.text) + squadNote + sources +
+      (links ? '<div class="actions">' + links + '</div>' : "");
+  } else {
+    resEl.innerHTML = esc(res.reason || "Work request.") +
+      '<div class="note">Draft job: agent ' + esc((res.job || {}).agent || "briefer") + '. Run it from the prompt bar or the CLI to queue the draft.</div>';
+  }
+});
 document.getElementById("schedule-form").addEventListener("submit", async function (ev) {
   ev.preventDefault();
   var form = ev.target;
@@ -1350,6 +1446,221 @@ document.getElementById("llm-form").addEventListener("submit", async function (e
 document.querySelector('#nav button[data-view="settings"]').addEventListener("click", function () {
   if (!setupLoaded) loadSettings();
 });
+function money(v) {
+  return v == null ? "—" : "$" + Math.round(v).toLocaleString("en-US");
+}
+function dash(v) {
+  return v == null ? "—" : esc(v);
+}
+var portfolioLoaded = false;
+var effortRows = [];
+var effortSort = { key: "renewal_value", dir: -1 };
+var helpData = null;
+var helpCurrent = null;
+var tourSteps = [];
+var tourStep = 0;
+var tourAutoShown = false;
+async function loadPortfolio() {
+  var kpisEl = document.getElementById("portfolio-kpis");
+  kpisEl.innerHTML = '<div class="note">Loading…</div>';
+  var data, effort;
+  try {
+    data = await fetch("/api/portfolio").then(function (r) { return r.json(); });
+    effort = await fetch("/api/effort").then(function (r) { return r.json(); });
+  } catch (e) {
+    kpisEl.innerHTML = '<div class="form-error">Could not load the portfolio: ' + esc(e.message) + '</div>';
+    return;
+  }
+  portfolioLoaded = true;
+  document.getElementById("portfolio-generated").textContent =
+    "Generated " + (data.generated_at || "unknown");
+  var k = data.kpis;
+  kpisEl.innerHTML =
+    statCard("Total renewal value", money(k.total_renewal_value), "open renewal opportunities") +
+    statCard("High-risk value", money(k.high_risk_value), "renewal value on bad-risk accounts", k.high_risk_value > 0) +
+    statCard("Renewals, next 90 days", k.renewals_next_90d.count + " · " + money(k.renewals_next_90d.value), "count and value") +
+    statCard("Expansion pipeline", money(k.expansion_pipeline), "open non-renewal opportunities");
+  var gaps = (data.gaps || []).concat(effort.gaps || []).filter(function (g, i, arr) {
+    return arr.indexOf(g) === i;
+  });
+  document.getElementById("portfolio-gaps").innerHTML = gaps.length
+    ? '<div class="note">' + gaps.map(esc).join("<br>") + '</div>'
+    : "";
+  var na = document.getElementById("needs-attention");
+  if (!data.needs_attention.length) {
+    na.innerHTML = '<div class="empty">Nothing needs attention: no account is rated bad or warn.</div>';
+  } else {
+    var rows = data.needs_attention.map(function (r) {
+      return '<tr><td><b>' + dash(r.account) + '</b></td>' +
+        '<td><span class="pill ' + (r.status === "bad" ? "high" : "medium") + '">' + esc(r.status) + '</span></td>' +
+        '<td>' + r.reasons.map(esc).join("<br>") + '</td>' +
+        '<td>' + money(r.renewal_value) + '</td>' +
+        '<td>' + dash(r.next_renewal) + '</td></tr>';
+    }).join("");
+    na.innerHTML = '<table><tr><th>Account</th><th>Risk</th><th>Why</th><th>Renewal value</th><th>Next renewal</th></tr>' + rows + '</table>';
+  }
+  effortRows = effort.rows || [];
+  renderEffort();
+}
+function effortCell(v, isMoney) {
+  return isMoney ? money(v) : dash(v);
+}
+function renderEffort() {
+  var el = document.getElementById("effort-table");
+  if (!effortRows.length) {
+    el.innerHTML = '<div class="empty">No accounts in the book.</div>';
+    return;
+  }
+  var cols = [
+    ["account", "Account", false],
+    ["renewal_value", "Renewal value", true],
+    ["next_renewal", "Next renewal", false],
+    ["gong_minutes", "Gong time (min, 90d)", false],
+    ["sf_events_90d", "SF events (90d)", false],
+    ["calls_booked", "Calls booked (30d)", false],
+    ["next_call", "Next call", false],
+  ];
+  var sorted = effortRows.slice().sort(function (a, b) {
+    var key = effortSort.key;
+    var av = a[key], bv = b[key];
+    if (av == null && bv == null) return (a.account || "").localeCompare(b.account || "");
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    var cmp = (typeof av === "number" && typeof bv === "number")
+      ? av - bv
+      : String(av).localeCompare(String(bv));
+    return cmp * effortSort.dir;
+  });
+  var head = cols.map(function (c) {
+    var arrow = effortSort.key === c[0] ? (effortSort.dir === -1 ? " ▼" : " ▲") : "";
+    return '<th data-sort="' + c[0] + '" style="cursor: pointer;">' + c[1] + arrow + '</th>';
+  }).join("");
+  var rows = sorted.map(function (r) {
+    var gong = r.gong_minutes == null
+      ? "—"
+      : r.gong_minutes + " min" + (r.gong_calls != null ? " (" + r.gong_calls + " calls)" : "");
+    return '<tr><td><b>' + dash(r.account) + '</b></td>' +
+      '<td>' + money(r.renewal_value) + '</td>' +
+      '<td>' + dash(r.next_renewal) + '</td>' +
+      '<td>' + gong + '</td>' +
+      '<td>' + effortCell(r.sf_events_90d) + '</td>' +
+      '<td>' + effortCell(r.calls_booked) + '</td>' +
+      '<td>' + dash(r.next_call) + '</td></tr>';
+  }).join("");
+  el.innerHTML = '<table><tr>' + head + '</tr>' + rows + '</table>';
+  el.querySelectorAll("th[data-sort]").forEach(function (th) {
+    th.addEventListener("click", function () {
+      var key = th.dataset.sort;
+      if (effortSort.key === key) effortSort.dir *= -1;
+      else effortSort = { key: key, dir: key === "account" ? 1 : -1 };
+      renderEffort();
+    });
+  });
+}
+document.getElementById("portfolio-refresh").addEventListener("click", loadPortfolio);
+document.querySelector('#nav button[data-view="portfolio"]').addEventListener("click", function () {
+  if (!portfolioLoaded) loadPortfolio();
+});
+async function loadHelp() {
+  if (helpData) { renderHelpNav(); return; }
+  var content = document.getElementById("help-content");
+  content.innerHTML = '<div class="note">Loading…</div>';
+  try {
+    helpData = await fetch("/api/help").then(function (r) { return r.json(); });
+  } catch (e) {
+    content.innerHTML = '<div class="form-error">Could not load help: ' + esc(e.message) + '</div>';
+    return;
+  }
+  helpCurrent = (helpData.sections[0] || {}).id || null;
+  renderHelpNav();
+}
+function renderHelpNav() {
+  var nav = document.getElementById("help-nav");
+  nav.innerHTML = helpData.sections.map(function (s) {
+    return '<div class="record"><a href="#" data-help="' + esc(s.id) + '">' + esc(s.title) + '</a></div>';
+  }).join("");
+  nav.querySelectorAll("[data-help]").forEach(function (a) {
+    a.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      helpCurrent = a.dataset.help;
+      renderHelpSection();
+    });
+  });
+  renderHelpSection();
+}
+function renderHelpSection() {
+  var content = document.getElementById("help-content");
+  var q = (document.getElementById("help-search").value || "").trim().toLowerCase();
+  var sections = helpData.sections;
+  if (q) {
+    var hits = sections.filter(function (s) {
+      return (s.title + " " + s.html.replace(/<[^>]+>/g, " ")).toLowerCase().indexOf(q) !== -1;
+    });
+    content.innerHTML = hits.length
+      ? hits.map(function (s) { return '<h2>' + esc(s.title) + '</h2>' + s.html; }).join("")
+      : '<div class="empty">No help matches "' + esc(q) + '".</div>';
+    return;
+  }
+  var sec = sections.filter(function (s) { return s.id === helpCurrent; })[0] || sections[0];
+  content.innerHTML = sec ? '<h2>' + esc(sec.title) + '</h2>' + sec.html : "";
+}
+document.getElementById("help-search").addEventListener("input", function () {
+  if (helpData) renderHelpSection();
+});
+document.querySelector('#nav button[data-view="help"]').addEventListener("click", loadHelp);
+function renderTourStep() {
+  var step = tourSteps[tourStep];
+  document.getElementById("tour-title").textContent =
+    "Step " + (tourStep + 1) + " of " + tourSteps.length + ": " + step.title;
+  document.getElementById("tour-body").innerHTML = step.html || "";
+  document.getElementById("tour-progress").textContent =
+    "From the Help tab (Tutorial). Dismiss any time; reopen with Take a Tour.";
+  document.getElementById("tour-back").style.display = tourStep === 0 ? "none" : "";
+  document.getElementById("tour-next").textContent =
+    tourStep === tourSteps.length - 1 ? "Done" : "Next";
+}
+function closeTour() {
+  document.getElementById("tour-modal").style.display = "none";
+  try { localStorage.setItem("belay-tour-seen", "1"); } catch (e) {}
+}
+async function openTour() {
+  if (!helpData) {
+    try {
+      helpData = await fetch("/api/help").then(function (r) { return r.json(); });
+    } catch (e) {
+      alert("Could not load the tour: " + e.message);
+      return;
+    }
+  }
+  tourSteps = helpData.tour || [];
+  if (!tourSteps.length) {
+    alert("No tour steps in the help source.");
+    return;
+  }
+  tourStep = 0;
+  document.getElementById("tour-modal").style.display = "";
+  renderTourStep();
+}
+document.getElementById("tour-back").addEventListener("click", function () {
+  if (tourStep > 0) { tourStep -= 1; renderTourStep(); }
+});
+document.getElementById("tour-next").addEventListener("click", function () {
+  if (tourStep === tourSteps.length - 1) { closeTour(); return; }
+  tourStep += 1;
+  renderTourStep();
+});
+document.getElementById("tour-skip").addEventListener("click", closeTour);
+document.getElementById("tour-btn").addEventListener("click", openTour);
+document.getElementById("tour-open-btn").addEventListener("click", openTour);
+function maybeAutoTour() {
+  // First load in this browser shows the tour once; afterwards the
+  // flag keeps it quiet. Dismissing, skipping, or finishing sets it.
+  if (tourAutoShown) return;
+  tourAutoShown = true;
+  var seen = false;
+  try { seen = !!localStorage.getItem("belay-tour-seen"); } catch (e) {}
+  if (!seen) openTour();
+}
 loadState();
 setInterval(loadState, 30000);
 </script>

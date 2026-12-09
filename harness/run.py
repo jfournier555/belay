@@ -1249,7 +1249,7 @@ def cmd_ask(args: argparse.Namespace) -> int:
     # Memory travels with the job, same file the agents use: without
     # it the Q&A path reads nothing (v0.20.4).
     job.setdefault("memory_file", config.memory_file)
-    kind, result = ask(args.question, registry, llm, budget, job)
+    kind, result = ask(args.question, registry, llm, budget, job, squad=getattr(args, "squad", False))
     if kind == "question":
         print(result.text)
         if result.sources:
@@ -1385,6 +1385,7 @@ def build_parser() -> argparse.ArgumentParser:
     ask_p.add_argument("question", help="The question or work request.")
     ask_p.add_argument("--account", help="The account the question is about.")
     ask_p.add_argument("--stub", action="store_true", help="Force stub mode (no creds, no network).")
+    ask_p.add_argument("--squad", action="store_true", help="Squad mode: fan the question out to 3 local models and answer by majority vote (v0.20.5). Falls back to the single-model answer when it cannot run.")
     ask_p.set_defaults(func=cmd_ask)
     sec_p = sub.add_parser("secrets", help="Manage credentials in the OS keychain.")
     sec_p.add_argument("action", choices=["migrate", "status"], help="migrate moves .env secrets into the keychain; status shows where each secret lives.")

@@ -184,11 +184,29 @@ def _gcal_access_token(config: Config) -> str:
 
 
 def _event_from_api(item: dict) -> dict:
-    """A Calendar API event reduced to the summary fields."""
+    """A Calendar API event reduced to the summary fields.
+
+    Decline signals are preserved (v0.20.5): `status`,
+    `recurring_event_id`, and per-attendee `response_status` / `self`
+    in `attendee_responses`, so `filter_booked_calls` in
+    harness/book.py can drop declined instances of recurring series
+    from live data instead of only from raw API payloads. `attendees`
+    stays a list of plain "Name <email>" strings, which is what
+    match_events_to_account and account_for_event read.
+    """
     start = item.get("start", {}) or {}
     end = item.get("end", {}) or {}
     attendees = [
         attendee.get("email", "")
+        for attendee in item.get("attendees", []) or []
+        if attendee.get("email")
+    ]
+    attendee_responses = [
+        {
+            "email": attendee.get("email", ""),
+            "response_status": attendee.get("responseStatus", ""),
+            "self": bool(attendee.get("self")),
+        }
         for attendee in item.get("attendees", []) or []
         if attendee.get("email")
     ]
@@ -198,6 +216,9 @@ def _event_from_api(item: dict) -> dict:
         "start": start.get("dateTime") or start.get("date", ""),
         "end": end.get("dateTime") or end.get("date", ""),
         "attendees": attendees,
+        "attendee_responses": attendee_responses,
+        "status": item.get("status", ""),
+        "recurring_event_id": item.get("recurringEventId", ""),
         "description": str(item.get("description", ""))[:500],
         "location": item.get("location", ""),
         "html_link": item.get("htmlLink", ""),

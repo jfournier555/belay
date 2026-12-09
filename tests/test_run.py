@@ -76,7 +76,7 @@ class TestCli(unittest.TestCase):
         code, out = self._run(["tools", "--stub"])
         self.assertEqual(code, 0)
         lines = [line for line in out.splitlines() if line.strip()]
-        self.assertEqual(len(lines), 32)
+        self.assertEqual(len(lines), 34)
         for prefix in (
             "salesforce_",
             "slack_",

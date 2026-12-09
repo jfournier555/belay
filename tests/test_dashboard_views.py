@@ -14,7 +14,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,15 +28,19 @@ from harness.dashboard import (
     _queue_item_dict,
     build_state,
     create_app,
+    effort_view,
     event_log,
     mcp_servers_view,
     memory_view,
+    portfolio_view,
     schedules_view,
     writeback_view,
 )
 from harness.escalations import EscalationStore
 from harness.mcp_client import MCPServerStore
 from harness.memory import AccountMemory
+from harness.registry import Tool
+from harness.run import build_registry
 from harness.scheduler import ScheduleStore
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -526,6 +530,249 @@ class TestBuildStateDefaults(unittest.TestCase):
                     "memory_accounts": 0,
                     "write_drafts_pending": 0,
                 })
+
+
+class PortfolioViewsTestCase(unittest.TestCase):
+    """Portfolio KPIs + Needs Attention and the Effort & Time table
+    (v0.20.5), computed live from stub data only (no network).
+
+    The stub book is three opportunities across two accounts: Acme
+    Renewal $120,000 closing 2027-02-15, Acme Expansion $45,000
+    closing 2027-04-01, Beta Renewal $80,000 closing 2026-11-15
+    (past due at the fixed test date). The stub activity/Gong/
+    calendar legs return the same Acme sample data for any account,
+    which the tests pin as the stub behaviour, not per-account truth.
+    """
+
+    TODAY = date(2026, 12, 8)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.config = Config.from_env()
+        for key, name in (
+            ("approvals_file", "approvals.json"),
+            ("memory_file", "memory.json"),
+            ("schedules_file", "schedules.json"),
+            ("escalations_file", "escalations.json"),
+            ("mcp_servers_file", "mcp-servers.json"),
+        ):
+            setattr(self.config, key, os.path.join(self.tmp.name, name))
+        self.registry = build_registry(self.config)
+        self.app = create_app(config=self.config, registry=self.registry)
+        self.client = TestClient(
+            self.app, headers={"X-Belay-Token": self.app.state.csrf_token}
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _registry_with(self, **overrides):
+        """A stub registry with the named tools replaced by the given
+        handlers, so one leg can be varied while the rest stay stub."""
+        reg = build_registry(self.config)
+        for name, handler in overrides.items():
+            reg.register(
+                Tool(name=name, description="test override", handler=handler)
+            )
+        return reg
+
+    def test_portfolio_kpis_from_stub_data(self):
+        view = portfolio_view(self.registry, self.config, today=self.TODAY)
+        self.assertEqual(view["kpis"]["total_renewal_value"], 200000)
+        self.assertEqual(view["kpis"]["high_risk_value"], 80000)
+        self.assertEqual(
+            view["kpis"]["renewals_next_90d"],
+            {"count": 1, "value": 120000},
+        )
+        self.assertEqual(view["kpis"]["expansion_pipeline"], 45000)
+        self.assertEqual(view["renewal_types"], ["Renewal"])
+        self.assertEqual(view["gaps"], [])
+        by_account = {a["account"]: a for a in view["accounts"]}
+        self.assertEqual(by_account["Acme Corp"]["renewal_value"], 120000)
+        self.assertEqual(by_account["Acme Corp"]["expansion_value"], 45000)
+        self.assertEqual(
+            by_account["Acme Corp"]["next_renewal"], "2027-02-15"
+        )
+        self.assertEqual(by_account["Beta Industries"]["renewal_value"], 80000)
+
+    def test_needs_attention_bad_first_with_cited_reasons(self):
+        view = portfolio_view(self.registry, self.config, today=self.TODAY)
+        attention = view["needs_attention"]
+        self.assertEqual(
+            [a["account"] for a in attention],
+            ["Beta Industries", "Acme Corp"],
+        )
+        beta, acme = attention
+        self.assertEqual(beta["status"], "bad")
+        self.assertTrue(
+            any("Close date slipped" in r for r in beta["reasons"])
+        )
+        self.assertEqual(acme["status"], "warn")
+        self.assertIn("1 open high-priority case(s).", acme["reasons"])
+        self.assertIn("No next call booked.", acme["reasons"])
+
+    def test_portfolio_missing_values_are_none_not_invented(self):
+        reg = self._registry_with(
+            salesforce_list_my_opportunities=lambda: {
+                "opportunities": [
+                    {
+                        "name": "Ghost Corp - Renewal",
+                        "stage": "Qualification",
+                        "amount": None,
+                        "close_date": None,
+                        "type": "Renewal",
+                        "account_name": "Ghost Corp",
+                    }
+                ]
+            }
+        )
+        view = portfolio_view(reg, self.config, today=self.TODAY)
+        self.assertIsNone(view["kpis"]["total_renewal_value"])
+        self.assertIsNone(view["kpis"]["expansion_pipeline"])
+        self.assertEqual(
+            view["kpis"]["renewals_next_90d"], {"count": 0, "value": None}
+        )
+        row = view["accounts"][0]
+        self.assertEqual(row["account"], "Ghost Corp")
+        self.assertIsNone(row["renewal_value"])
+        self.assertIsNone(row["next_renewal"])
+
+    def test_gong_minutes_none_when_durations_absent(self):
+        reg = self._registry_with(
+            gong_list_calls=lambda account, days=30: {
+                "account": account,
+                "calls": [
+                    {
+                        "id": "1",
+                        "title": "Call with no duration",
+                        "started": "2026-12-01T10:00:00Z",
+                    }
+                ],
+            }
+        )
+        view = effort_view(reg, self.config, today=self.TODAY)
+        for row in view["rows"]:
+            self.assertIsNone(row["gong_minutes"])
+            self.assertEqual(row["gong_calls"], 1)
+
+    def test_effort_rows_from_stub_data(self):
+        view = effort_view(self.registry, self.config, today=self.TODAY)
+        self.assertEqual(
+            view["windows"],
+            {"gong_days": 90, "activity_days": 90, "calendar_days": 30},
+        )
+        self.assertEqual(view["gaps"], [])
+        by_account = {r["account"]: r for r in view["rows"]}
+        acme = by_account["Acme Corp"]
+        self.assertEqual(acme["renewal_value"], 120000)
+        self.assertEqual(acme["next_renewal"], "2027-02-15")
+        # Stub Gong: 1800 + 1500 + 900 seconds = 70 minutes.
+        self.assertEqual(acme["gong_minutes"], 70)
+        self.assertEqual(acme["gong_calls"], 3)
+        self.assertEqual(acme["sf_events_90d"], 3)
+        # Stub calendar events are all in the past at the test date.
+        self.assertEqual(acme["calls_booked"], 0)
+        self.assertIsNone(acme["next_call"])
+        beta = by_account["Beta Industries"]
+        self.assertEqual(beta["renewal_value"], 80000)
+        self.assertEqual(beta["next_renewal"], "2026-11-15")
+
+    def test_declined_recurring_instances_excluded(self):
+        events = [
+            {
+                "id": "e1",
+                "summary": "Acme Corp check-in",
+                "start": "2026-12-10T10:00:00-08:00",
+                "attendees": [],
+            },
+            {
+                "id": "e2",
+                "summary": "Acme Corp weekly sync",
+                "start": "2026-12-11T10:00:00-08:00",
+                "status": "confirmed",
+                "recurringEventId": "evt-weekly",
+                "attendees": [
+                    {"self": True, "responseStatus": "declined"}
+                ],
+            },
+            {
+                "id": "e3",
+                "summary": "Acme Corp cancelled",
+                "start": "2026-12-12T10:00:00-08:00",
+                "status": "cancelled",
+                "attendees": [],
+            },
+            {
+                "id": "e4",
+                "summary": "Acme Corp team sync",
+                "start": "2026-12-09T10:00:00-08:00",
+                "attendees": [
+                    {"self": True, "responseStatus": "accepted"},
+                    {
+                        "email": "other@example.com",
+                        "responseStatus": "declined",
+                    },
+                ],
+            },
+            {
+                "id": "e5",
+                "summary": "Acme Corp past call",
+                "start": "2026-12-01T10:00:00-08:00",
+                "attendees": [],
+            },
+        ]
+        reg = self._registry_with(
+            gcal_list_events=lambda days=30, limit=20, account=None: {
+                "events": events
+            }
+        )
+        view = effort_view(reg, self.config, today=self.TODAY)
+        by_account = {r["account"]: r for r in view["rows"]}
+        acme = by_account["Acme Corp"]
+        # Kept: the confirmed future call and the one where only
+        # another attendee declined. Dropped: the self-declined
+        # recurring instance, the cancelled event, and the past call.
+        self.assertEqual(acme["calls_booked"], 2)
+        self.assertEqual(acme["next_call"], "2026-12-09T10:00:00-08:00")
+
+    def test_records_shape_tolerated(self):
+        reg = self._registry_with(
+            salesforce_list_my_opportunities=lambda: {
+                "records": [
+                    {
+                        "Name": "Acme Corp - Renewal FY27",
+                        "StageName": "Negotiation",
+                        "Amount": 50000,
+                        "CloseDate": "2027-01-15",
+                        "Type": "Renewal",
+                        "Account": {"Name": "Acme Corp"},
+                    }
+                ]
+            }
+        )
+        view = portfolio_view(reg, self.config, today=self.TODAY)
+        self.assertEqual(view["kpis"]["total_renewal_value"], 50000)
+        self.assertEqual(
+            view["kpis"]["renewals_next_90d"],
+            {"count": 1, "value": 50000},
+        )
+        self.assertEqual(view["accounts"][0]["account"], "Acme Corp")
+
+    def test_portfolio_and_effort_endpoints(self):
+        res = self.client.get("/api/portfolio")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        for key in ("kpis", "needs_attention", "accounts", "gaps"):
+            self.assertIn(key, body)
+        expected = portfolio_view(self.registry, self.config)
+        self.assertEqual(body["kpis"], expected["kpis"])
+        res = self.client.get("/api/effort")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        for key in ("rows", "gaps", "windows"):
+            self.assertIn(key, body)
+        expected = effort_view(self.registry, self.config)
+        self.assertEqual(body["rows"], expected["rows"])
 
 
 if __name__ == "__main__":

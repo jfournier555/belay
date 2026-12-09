@@ -119,12 +119,46 @@ Environment variables:
                              .env live there instead of the working
                              directory. Set automatically when running
                              as a packaged binary.
+
+Book-schema mapping (v0.20.5, schema-agnostic portfolio views):
+    Belay defines its own canonical Book model and each deployment
+    maps its Salesforce fields into it. Standard fields are the
+    default mapping; anything org-specific is an optional override
+    declared here, never hardcoded. A missing value is None (shown
+    as "—" by the view layer), never invented.
+    HARNESS_BOOK_OWNER_FIELD
+                             Salesforce field that identifies the book
+                             owner on Opportunity. Default:
+                             "Opportunity.OwnerId". Set it to a custom
+                             lookup field name when the org tracks the
+                             CSM some other way (example only, not a
+                             default: "Customer_Success_Manager__c").
+    HARNESS_BOOK_OWNER_ID    The book owner's Salesforce user id
+                             (example only, not a default:
+                             "0052K00000B8WrJQAV"). Required for the
+                             book-wide opportunity query; without it
+                             that query reports the missing config
+                             instead of guessing an owner.
+    HARNESS_BOOK_HEALTH_FIELD
+                             Optional org health-score field (example
+                             only: "OGC_Score__c"). Unset means no
+                             health field: the view shows "—" and
+                             falls back to the generic risk model.
+    HARNESS_BOOK_RISK_FIELD  Optional org risk-level field (example
+                             only: "Risk_Level__c"). Unset means no
+                             risk field: the generic risk model is
+                             the only status.
+    HARNESS_BOOK_RENEWAL_TYPES
+                             Comma-separated Opportunity Type values
+                             that count as renewals. Default:
+                             "Renewal". An empty value means the
+                             default.
 """
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
 
@@ -175,6 +209,16 @@ def _parse_rate(raw: str | None) -> float | None:
     return rate if rate > 0 else None
 
 
+def _parse_renewal_types(raw: str | None) -> list[str]:
+    """Parse HARNESS_BOOK_RENEWAL_TYPES: comma-separated Opportunity
+    Type values that count as renewals. Blanks are stripped; an
+    empty or missing value means the default ["Renewal"]."""
+    if raw is None:
+        return ["Renewal"]
+    values = [v.strip() for v in raw.split(",") if v.strip()]
+    return values or ["Renewal"]
+
+
 @dataclass
 class Config:
     """Harness configuration, loaded from the environment."""
@@ -214,6 +258,16 @@ class Config:
     loaded_hourly_rate: float | None = None
     csv_accounts_file: str | None = None
     env_path: str = ".env"
+    # Book-schema mapping (v0.20.5): which Salesforce fields feed the
+    # canonical Book model. Standard fields are the defaults; custom
+    # fields are optional overrides declared here, never hardcoded.
+    # FullStory values appear only in the module docstring as
+    # examples, never as defaults.
+    book_owner_field: str = "Opportunity.OwnerId"
+    book_owner_id: str | None = None
+    health_field: str | None = None
+    risk_field: str | None = None
+    renewal_type_values: list[str] = field(default_factory=lambda: ["Renewal"])
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -300,6 +354,15 @@ class Config:
             csv_accounts_file=os.environ.get("HARNESS_CSV_ACCOUNTS_FILE")
             or None,
             env_path=default_env_path(),
+            book_owner_field=os.environ.get(
+                "HARNESS_BOOK_OWNER_FIELD", "Opportunity.OwnerId"
+            ),
+            book_owner_id=os.environ.get("HARNESS_BOOK_OWNER_ID") or None,
+            health_field=os.environ.get("HARNESS_BOOK_HEALTH_FIELD") or None,
+            risk_field=os.environ.get("HARNESS_BOOK_RISK_FIELD") or None,
+            renewal_type_values=_parse_renewal_types(
+                os.environ.get("HARNESS_BOOK_RENEWAL_TYPES")
+            ),
         )
         warn_env_fallback()
         return config

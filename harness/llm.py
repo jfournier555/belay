@@ -115,10 +115,17 @@ class LLMClient(Protocol):
     """Minimal interface an LLM must satisfy for the harness."""
 
     def complete(
-        self, prompt: str, system: str | None = None, model: str | None = None
+        self,
+        prompt: str,
+        system: str | None = None,
+        model: str | None = None,
+        temperature: float | None = None,
     ) -> str:
         """Return a completion for the prompt. `system` is an optional
-        system message. `model` overrides the client's default model."""
+        system message. `model` overrides the client's default model.
+        `temperature` overrides the default 0.3 when given; None keeps
+        the default (v0.20.5: the squad path passes 0.7 for its
+        self-consistency samples)."""
         ...
 
 
@@ -336,9 +343,14 @@ class StubLLM:
     )
 
     def complete(
-        self, prompt: str, system: str | None = None, model: str | None = None
+        self,
+        prompt: str,
+        system: str | None = None,
+        model: str | None = None,
+        temperature: float | None = None,
     ) -> str:
-        # Pull the task and the context block out of the prompt. The
+        # `temperature` is accepted and ignored: the stub is
+        # deterministic, so there is nothing to sample.
         # draft body is a compact summary, one line per tool: the
         # full gathered context used to be the body, and a human
         # reads that wall of record dicts as word salad. The full
@@ -413,7 +425,11 @@ class OpenAICompatibleLLM:
         self.timeout = timeout
 
     def complete(
-        self, prompt: str, system: str | None = None, model: str | None = None
+        self,
+        prompt: str,
+        system: str | None = None,
+        model: str | None = None,
+        temperature: float | None = None,
     ) -> str:
         messages = []
         if system:
@@ -422,7 +438,10 @@ class OpenAICompatibleLLM:
         body = {
             "model": model or self.model,
             "messages": messages,
-            "temperature": 0.3,
+            # Passed through when given, else the long-standing
+            # default 0.3: existing callers pass nothing and see no
+            # change in behavior.
+            "temperature": temperature if temperature is not None else 0.3,
         }
         headers = {
             "Authorization": "Bearer " + self.api_key,

@@ -233,6 +233,22 @@ class TestAsk(unittest.TestCase):
         self.assertEqual(kind, "work")
         self.assertEqual(result.job["agent"], "renewal-desk")
 
+    def test_squad_false_is_the_unchanged_default_path(self):
+        # v0.20.5: squad=False (the default) answers exactly as
+        # before; the squad path only runs on an explicit opt-in.
+        registry = _registry()
+        kind, result = ask(
+            "What is the health of Acme Corp?",
+            registry,
+            self.llm,
+            self.budget,
+            {"text": "What is the health of Acme Corp?", "account": "Acme Corp"},
+            squad=False,
+        )
+        self.assertEqual(kind, "question")
+        self.assertIn("STUB DRAFT", result.text)
+        self.assertTrue(result.sources)
+
 
 if __name__ == "__main__":
     unittest.main()

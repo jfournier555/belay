@@ -22,7 +22,9 @@ from harness.config import Config
 
 from .tools import (
     get_account,
+    list_account_activity,
     list_cases,
+    list_my_opportunities,
     list_opportunities,
     log_activity,
     move_stage,
@@ -52,6 +54,21 @@ def salesforce_list_cases(account: str) -> dict:
     """List open Salesforce support cases for an account: subject, status,
     priority, age. Takes account (name or id)."""
     return list_cases(_config, account)
+
+
+@mcp.tool()
+def salesforce_list_my_opportunities() -> dict:
+    """List all open Salesforce opportunities owned by the configured
+    book owner: stage, amount, close date, type, account. Book-wide,
+    takes no parameters. Needs HARNESS_BOOK_OWNER_ID in config."""
+    return list_my_opportunities(_config)
+
+
+@mcp.tool()
+def salesforce_list_account_activity(account: str) -> dict:
+    """List Task/Event activity for an account from the last 90 days:
+    subject, type, date, status. Takes account (name or id)."""
+    return list_account_activity(_config, account)
 
 
 @mcp.tool()

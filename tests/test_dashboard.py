@@ -266,6 +266,49 @@ class TestDashboardApp(unittest.TestCase):
         res = self.client.post("/api/approvals/appr-nope/approve")
         self.assertEqual(res.status_code, 404)
 
+    def test_ask_answers_a_question(self):
+        # v0.20.5: Ask Belay in the dashboard. No Ollama here, so
+        # the stub LLM answers; nothing is queued.
+        pending_before = len(self.queue.list_pending())
+        res = self.client.post(
+            "/api/ask",
+            json={"text": "What is the health of Acme Corp?",
+                  "account": "Acme Corp"},
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["kind"], "answer")
+        self.assertIn("STUB DRAFT", body["text"])
+        self.assertFalse(body["squad"])
+        self.assertEqual(len(self.queue.list_pending()), pending_before)
+
+    def test_ask_squad_falls_back_without_ollama(self):
+        res = self.client.post(
+            "/api/ask",
+            json={"text": "What is the health of Acme Corp?",
+                  "account": "Acme Corp", "squad": True},
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["kind"], "answer")
+        self.assertTrue(body["squad"])
+        self.assertIn("STUB DRAFT", body["text"])
+
+    def test_ask_work_request_is_not_queued(self):
+        res = self.client.post(
+            "/api/ask",
+            json={"text": "Draft a renewal email for Acme Corp",
+                  "account": "Acme Corp"},
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["kind"], "work")
+        self.assertIn("agent", body["job"])
+
+    def test_ask_empty_text_is_400(self):
+        res = self.client.post("/api/ask", json={"text": "  "})
+        self.assertEqual(res.status_code, 400)
+
     def test_empty_queue_state(self):
         empty_path = os.path.join(self.tmp.name, "empty.json")
         client = TestClient(create_app(Config(), ApprovalQueue(empty_path)))
