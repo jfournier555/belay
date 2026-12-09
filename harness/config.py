@@ -132,16 +132,16 @@ Book-schema mapping (v0.20.5, schema-agnostic portfolio views):
                              "Opportunity.OwnerId". Set it to a custom
                              lookup field name when the org tracks the
                              CSM some other way (example only, not a
-                             default: "Customer_Success_Manager__c").
+                             default: "Example_Field__c").
     HARNESS_BOOK_OWNER_ID    The book owner's Salesforce user id
                              (example only, not a default:
-                             "0052K00000B8WrJQAV"). Required for the
+                             "005000000000000AAA"). Required for the
                              book-wide opportunity query; without it
                              that query reports the missing config
                              instead of guessing an owner.
     HARNESS_BOOK_HEALTH_FIELD
                              Optional org health-score field (example
-                             only: "OGC_Score__c"). Unset means no
+                             only: "Example_Score__c"). Unset means no
                              health field: the view shows "—" and
                              falls back to the generic risk model.
     HARNESS_BOOK_RISK_FIELD  Optional org risk-level field (example
@@ -261,7 +261,7 @@ class Config:
     # Book-schema mapping (v0.20.5): which Salesforce fields feed the
     # canonical Book model. Standard fields are the defaults; custom
     # fields are optional overrides declared here, never hardcoded.
-    # FullStory values appear only in the module docstring as
+    # Custom values appear only in the module docstring as
     # examples, never as defaults.
     book_owner_field: str = "Opportunity.OwnerId"
     book_owner_id: str | None = None
