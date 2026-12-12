@@ -1,0 +1,22 @@
+# Exact versions of Belay's direct dependencies, as tested
+# (recorded 2026-12-11 from the development environment, Python
+# 3.12). Use as pip constraints alongside the ranges in
+# requirements.txt / pyproject.toml:
+#   pip install -r requirements.txt -c requirements.lock
+# The release workflow installs this way, audits this file with
+# pip-audit, and generates the CycloneDX SBOM from it.
+#
+# Scope, honestly: direct dependencies only. Transitive
+# dependencies are resolved by pip at install/audit time and are
+# not pinned here, and there are no hashes. A full transitive,
+# hashed lock (pip-tools / uv) is the follow-up if that bar is
+# wanted; this file at least stops a direct dependency from
+# drifting between the tested build and the shipped one.
+# Regenerate by bumping a pin deliberately and re-running the
+# test suite, never by floating to latest unreviewed.
+mcp==1.30.0
+httpx==0.28.1
+fastapi==0.165.0
+python-dotenv==1.2.4
+keyring==25.7.0
+scrapling==0.5.1

@@ -8,7 +8,12 @@ one question with two answers:
 
 Demo data seeds the file-backed stores (approvals, memory, schedules,
 escalations) with stub content, so the dashboard shows a lived-in
-harness instead of empty views. The demo also installs the sample
+harness instead of empty views: ten fictional accounts across
+green/yellow/red (healthy, expansion-ready, champion departed,
+at-risk, renewals spread over about 30/60/90 days), drafts from
+all 28 agents at varying degrees of usage, and an approved
+portfolio-digest Monday brief as the centerpiece. The demo also
+installs the sample
 accounts CSV (connectors/csv/sample_accounts.csv, ten fictional
 accounts) next to the stores, and the demo agents gather account
 records from it, so the demo proves the machine runs end to end on
@@ -81,20 +86,288 @@ from harness.scheduler import ScheduleStore
 
 DEMO_ACCOUNT = "Acme Corp"
 
-# The demo seed runs these (agent, account) pairs (v0.20.3): the
-# Acme core four, plus one run each against a yellow and a red
-# account, so the queue shows a real book instead of one account
-# four times. The accounts come from the sample CSV (10 fictional
-# accounts across green/yellow/red). The full demo-data upgrade
-# (6-8 accounts, Monday brief centerpiece) is v0.21.0, not this.
+# The demo book: all ten of the sample CSV's fictional accounts
+# (all .example domains), chosen so the seeded queue reads like a
+# real Monday book instead of one account repeated:
+# - Acme Corp: green/healthy, renewal in about 60 days
+# - Beacon Health: green, expansion-ready (two more clinics)
+# - Cascade Logistics: yellow, champion departed, successor named
+# - Driftwood Outdoors: green, steady, no open issues
+# - Ember Financial: red/at-risk, renewal in about 30 days
+# - Foxglove Media: yellow/at-risk, adoption stalled
+# - Granite Construction: green, new safety module adopted
+# - Harbor Dental: yellow, renewal in about 30 days, champion away
+# - Ironpeak Manufacturing: red/at-risk, rivals circling, renewal
+#   in about 90 days
+# - Juniper Legal: green, expanding to a second office
+# Renewal dates are the CSV's static dates, spread across the
+# 30/60/90-day windows at seed time; like the rest of the sample
+# file they age, and the notes carry the state either way.
+DEMO_BOOK = (
+    DEMO_ACCOUNT,
+    "Beacon Health",
+    "Cascade Logistics",
+    "Driftwood Outdoors",
+    "Ember Financial",
+    "Foxglove Media",
+    "Granite Construction",
+    "Harbor Dental",
+    "Ironpeak Manufacturing",
+    "Juniper Legal",
+)
+
+# The Monday brief is a whole-book draft, not one account's: it
+# queues under this label so it is findable in the queue and its
+# approval memory never lands on a real account name.
+DEMO_PORTFOLIO_ACCOUNT = "Whole book"
+
+# The demo seed runs these (agent, account) pairs, in order. Order
+# matters where an agent composes from prior drafts:
+# stakeholder-mapper before champion-change (the map feeds the
+# rebuild plan), expansion-spotter before value-finder (the gaps
+# feed the quantified figures), and portfolio-digest last, the
+# Monday brief centerpiece over the whole book. A fourteenth run,
+# the feedback-loop follow-up, happens after the queue edit below
+# (see seed_demo), not here.
 DEMO_RUNS = (
-    ("renewal-desk", DEMO_ACCOUNT),  # Acme Corp, green
-    ("briefer", DEMO_ACCOUNT),
+    ("renewal-desk", DEMO_ACCOUNT),  # Acme, green, edited below
+    ("briefer", DEMO_ACCOUNT),  # Acme, approved below
     ("risk-watcher", DEMO_ACCOUNT),
     ("escalation-manager", DEMO_ACCOUNT),
-    ("briefer", "Cascade Logistics"),  # yellow, champion left
-    ("renewal-desk", "Ember Financial"),  # red, renewal in 30 days
-    ("risk-watcher", "Ironpeak Manufacturing"),  # red, rivals circling
+    ("stakeholder-mapper", "Cascade Logistics"),  # yellow map
+    ("champion-change", "Cascade Logistics"),  # champion departed
+    ("renewal-desk", "Ember Financial"),  # red, renewal ~30 days
+    ("risk-watcher", "Ironpeak Manufacturing"),  # red, rivals
+    ("expansion-spotter", "Beacon Health"),  # green, expansion
+    ("value-finder", "Beacon Health"),
+    ("renewal-desk", "Harbor Dental"),  # yellow, renewal ~30 days
+    ("risk-watcher", "Foxglove Media"),  # yellow, adoption stalled
+    ("portfolio-digest", DEMO_PORTFOLIO_ACCOUNT),  # Monday brief
+)
+
+# Run after the Acme renewal edit is recorded as memory: the same
+# agent on the same account, so the correction is loaded as context
+# and visibly shapes the follow-up draft. The feedback loop is in
+# the data, not just described in the output.
+DEMO_FOLLOWUP_RUN = ("renewal-desk", DEMO_ACCOUNT)
+
+# Showcase drafts: every agent the core runs above do not cover,
+# plus extra drafts for the heavy-use agents, so the seeded queue
+# shows what all 28 agents do at varying degrees of usage. These
+# are seeded demo content, labeled as such in the draft, submitted
+# directly to the queue with no LLM call: covering 28 agents
+# through the live path would make first-run seeding wait on
+# roughly 40 model calls. The core runs above still prove the
+# machine end to end on the real execution path. Each entry is
+# (agent, account, status, body); status is driven through the
+# queue the way a human would (approve/edit/reject/leave pending),
+# so the queue, portfolio, effort, and memory surfaces read
+# lived-in instead of uniform. Bodies cite only the fictional
+# sample CSV's facts.
+_DEMO_SHOWCASE_LABEL = (
+    "[Demo draft -- seeded showcase content for this agent, "
+    "no LLM call. Fictional account.]"
+)
+DEMO_SHOWCASE_DRAFTS = (
+    (
+        "adoption-gaps", "Foxglove Media", "pending",
+        "Adoption gaps, Foxglove Media. Only half the seats are "
+        "active and the video team never onboarded. Biggest gap: "
+        "the upload workflow the team bought for, blocked by the "
+        "2GB upload failure. Next: fix the upload limit, then run "
+        "a 30-minute enablement session with Nina Petrova's team.",
+    ),
+    (
+        "adoption-gaps", "Granite Construction", "pending",
+        "Adoption gaps, Granite Construction. The safety module "
+        "landed with field teams, but the office team still "
+        "exports to spreadsheets. Next: one working session with "
+        "Dave Kowalski on the reporting view before renewal talk.",
+    ),
+    (
+        "advocate-finder", "Beacon Health", "approved",
+        "Advocates, Beacon Health. Priya Nair is the reference "
+        "candidate: healthy account, QBR went well, expansion "
+        "into two more clinics already scoped. Ask: a short "
+        "reference call after the expansion signs, not before.",
+    ),
+    (
+        "at-risk-report", "Ember Financial", "pending",
+        "At-risk deep dive, Ember Financial. Red, $340,000, "
+        "renewal about 30 days out. Signals: three sev-1s in "
+        "November, 8 open cases, exec sponsor unhappy. Severity: "
+        "high. Save plan: exec sponsor call this week, billing "
+        "dispute credited, named owner on the sync outage.",
+    ),
+    (
+        "briefer", "Ember Financial", "pending",
+        "Pre-meeting brief, Ember Financial exec call. Snapshot: "
+        "red health, renewal in about 30 days, sponsor unhappy "
+        "after the November sev-1s. Questions to ask: what does "
+        "recovery look like to you, who signs if trust is "
+        "rebuilt, what is the drop-dead date on your side.",
+    ),
+    (
+        "call-recap-and-commitments", "Beacon Health", "edited",
+        "Call recap, Beacon Health. Promised: expansion scope "
+        "for two more clinics (owner: CSM), paperwork to Priya "
+        "Nair by Friday (owner: CSM), report export fix update "
+        "in two weeks (owner: engineering). Carried over: none. "
+        "Overdue: none.",
+    ),
+    (
+        "case-triage", "Ember Financial", "pending",
+        "Case triage, Ember Financial. Priority order: data "
+        "sync outage (sev-1, owner: support lead, first response "
+        "today), mobile crash on login (high), billing dispute "
+        "(route to finance with the seat count attached).",
+    ),
+    (
+        "case-triage", "Cascade Logistics", "pending",
+        "Case triage, Cascade Logistics. API rate limits at "
+        "peak is the renewal blocker, 9 days open, high. SSO "
+        "group mapping wrong is second, 12 days. Dashboard "
+        "filters reset can wait. First response drafted for the "
+        "rate-limit case.",
+    ),
+    (
+        "churn-post-mortem", "Ironpeak Manufacturing", "rejected",
+        "Churn post-mortem draft, Ironpeak Manufacturing pilot "
+        "division. Reason if lost: usage down 30% since the "
+        "reorg, new VP evaluating competitors, ERP integration "
+        "broken. Re-approach in two quarters if the integration "
+        "ships. Do-not list: no discount-first outreach.",
+    ),
+    (
+        "churn-save-plan", "Ember Financial", "pending",
+        "Save plan, Ember Financial. Sequence: sponsor call "
+        "this week, written recovery plan within 48 hours, "
+        "billing credit, weekly check-in until renewal. "
+        "Escalation path: CSM to VP CS if the sponsor call "
+        "slips. Win-back offer held until trust is rebuilt.",
+    ),
+    (
+        "competitive-defense", "Ironpeak Manufacturing", "pending",
+        "Competitive defense, Ironpeak Manufacturing. The new "
+        "VP is evaluating competitors while usage is down 30% "
+        "and the ERP integration is broken. Defense: fix the "
+        "integration first, then an exec session on the "
+        "workflow the rivals cannot match. No feature bake-off.",
+    ),
+    (
+        "customer-health-review", "Driftwood Outdoors", "approved",
+        "Health review, Driftwood Outdoors. Green, steady "
+        "usage, zero open cases, renewal likely. Changed since "
+        "last review: nothing material. Next action: light "
+        "touch, confirm the renewal path with Maya Chen early.",
+    ),
+    (
+        "customer-health-review", "Juniper Legal", "pending",
+        "Health review, Juniper Legal. Green, clean account, "
+        "second office expanding in Q3. Risk: none flagged. "
+        "Next action: scope the second-office seats with Omar "
+        "Haddad before the expansion opp stalls in qualification.",
+    ),
+    (
+        "ebr-prep", "Beacon Health", "pending",
+        "EBR prep, Beacon Health. Outcomes: healthy adoption, "
+        "QBR landed, expansion into two more clinics scoped at "
+        "$30,000. Risks: report export slow for large cohorts. "
+        "The ask: executive sign-off on the clinic expansion "
+        "timeline.",
+    ),
+    (
+        "expansion-spotter", "Juniper Legal", "pending",
+        "Expansion plan, Juniper Legal. Opening: second office "
+        "in Q3, $25,000 opp in qualification. Evidence: clean "
+        "health, zero open cases, Omar Haddad engaged. Next: "
+        "seat count for the new office, then a dated close plan.",
+    ),
+    (
+        "handoff", "Harbor Dental", "pending",
+        "Handoff brief, Harbor Dental. Current state: yellow, "
+        "renewal about 30 days out, champion Sara Kim on "
+        "maternity leave, renewal conversation delayed. Open "
+        "items by urgency: reminder double-send bug, renewal "
+        "owner while Sara is away. First week: intro to the "
+        "covering contact, do not push signature dates.",
+    ),
+    (
+        "health-drop-diagnosis", "Foxglove Media", "pending",
+        "Health-drop diagnosis, Foxglove Media. The drop traces "
+        "to adoption, not support: half the seats inactive, "
+        "video team stalled on the 2GB upload failure. Fix: "
+        "raise the upload limit, re-onboard the video team, "
+        "recheck seat activity in two weeks.",
+    ),
+    (
+        "inbox-triage", "Harbor Dental", "pending",
+        "Inbox triage, Harbor Dental. Urgent: reminder "
+        "double-send complaint, reply drafted. Action: renewal "
+        "timing question from the covering contact. Can wait: "
+        "newsletter and webinar invites, archived.",
+    ),
+    (
+        "inbox-triage", "Ember Financial", "pending",
+        "Inbox triage, Ember Financial. Urgent: sponsor "
+        "escalation on the sync outage, reply drafted for CSM "
+        "approval. Action: billing dispute thread, route to "
+        "finance. Can wait: product update digest.",
+    ),
+    (
+        "onboarding-guide", "Granite Construction", "approved",
+        "Onboarding plan, Granite Construction safety module. "
+        "First value: field teams logging inspections in week "
+        "one. Checklist: crew leads invited, offline sync "
+        "verified on site, Dave Kowalski confirms the first "
+        "weekly report. Done when the office team stops "
+        "exporting to spreadsheets.",
+    ),
+    (
+        "qbr-builder", "Juniper Legal", "approved",
+        "QBR draft, Juniper Legal. Outcomes: clean adoption, "
+        "zero open cases. Adoption: steady, second office "
+        "planned. Risks: none material. Next quarter: "
+        "second-office rollout and the expansion close plan.",
+    ),
+    (
+        "risk-watcher", "Ember Financial", "pending",
+        "Risk brief, Ember Financial. Churn signals stacking: "
+        "three sev-1s in November, sponsor disengaged, 8 open "
+        "cases, renewal about 30 days out on $340,000. This is "
+        "the account to act on first this week.",
+    ),
+    (
+        "salesforce-updater", "Cascade Logistics", "edited",
+        "Proposed CRM changes, Cascade Logistics, nothing "
+        "applies until approved: renewal stage stays Proposal, "
+        "log the champion-change activity (Tom Okafor departed, "
+        "Lee Park successor), set next step to successor intro "
+        "call. Field changes listed for approval, not applied.",
+    ),
+    (
+        "scout", "Juniper Legal", "rejected",
+        "Scout note, Juniper Legal. Signal: second office "
+        "opening in Q3 suggests hiring and more seats. Weak "
+        "signal on its own; the expansion-spotter draft "
+        "already carries the dated next step.",
+    ),
+    (
+        "trust-repair", "Ember Financial", "pending",
+        "Trust repair, Ember Financial. The hit: data sync "
+        "down 4 hours on Nov 3 plus two more sev-1s, sponsor "
+        "confidence damaged weeks before a $340,000 renewal. "
+        "Recovery: written incident summary, named owner, "
+        "weekly proof updates the sponsor can forward.",
+    ),
+    (
+        "voice-of-customer", "Foxglove Media", "pending",
+        "Voice of customer, Foxglove Media. Themes: upload "
+        "limits blocking the video team, permissions audit "
+        "requested, sentiment cooling as adoption stalls. Top "
+        "request: larger uploads. Quote bank updated for the "
+        "next QBR.",
+    ),
 )
 
 # LLM providers the OpenAI-compatible client can actually talk to,
@@ -332,7 +605,18 @@ def write_env_values(path: str, updates: dict[str, str]) -> list[str]:
     """Write keys into a .env file, preserving everything else:
     existing keys are replaced in place, missing keys are appended,
     comments and blank lines are untouched. Returns the keys written.
-    The file is created when it does not exist."""
+    The file is created when it does not exist.
+
+    When a secret key is written, the user entered it in setup
+    explicitly, so the plaintext opt-in line
+    (BELAY_ALLOW_ENV_SECRETS=1) is written with it: without that line
+    the harness refuses env secrets (see harness/secrets.py). The
+    file is chmodded 0600 either way."""
+    from .secrets import SECRET_KEYS
+
+    updates = dict(updates)
+    if any(key in SECRET_KEYS for key in updates):
+        updates.setdefault("BELAY_ALLOW_ENV_SECRETS", "1")
     lines, _values = read_env_file(path)
     written: list[str] = []
     remaining = dict(updates)
@@ -349,7 +633,11 @@ def write_env_values(path: str, updates: dict[str, str]) -> list[str]:
         written.append(key)
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
-    return written
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return [key for key in written if key != "BELAY_ALLOW_ENV_SECRETS"]
 
 
 # ---------------------------------------------------------------------------
@@ -1348,10 +1636,15 @@ def seed_demo(
     """Fill the stores with demo data, so the dashboard shows a
     lived-in harness instead of empty views.
 
-    Runs seven agents across three accounts (DEMO_RUNS: the Acme
-    core four plus a briefer for yellow Cascade Logistics, a
-    renewal-desk for red Ember Financial, and a risk-watcher for
-    red Ironpeak Manufacturing) through the real execution path,
+    Runs the core agents across the ten-account demo book
+    (DEMO_BOOK, DEMO_RUNS: the Acme core four, a stakeholder map
+    and champion-change rebuild for Cascade Logistics where the
+    champion departed, renewal and risk drafts for the red and
+    yellow accounts, expansion and value drafts for green Beacon
+    Health, and a portfolio-digest Monday brief over the whole
+    book) through the real execution path, then seeds labeled
+    showcase drafts (DEMO_SHOWCASE_DRAFTS, no LLM call) so all
+    28 agents appear at varying degrees of usage,
     with the connector credentials cleared so they gather stub data
     even when the user has real accounts configured. The drafts use
     the default LLM chain: Ollama when it is reachable (real
@@ -1360,12 +1653,18 @@ def seed_demo(
     themselves. The Ollama check (reachable, model pulled, pull
     offer) is the same one the setup wizard runs.
     Then the queue is driven the way a human would: the Acme
-    briefer draft is approved, the Acme renewal-desk draft is
-    edited with a correction, the other five stay pending. The edit
-    and the approval are recorded as memory. A daily briefer
-    schedule (stub mode) and the escalation-manager's open
+    briefer draft and the Monday brief are approved (the brief is
+    the centerpiece, start there), the Acme renewal-desk draft is
+    edited with a correction, and showcase drafts get a lived-in
+    mix of approved, edited, rejected, and pending. The edit
+    and the approvals are recorded as memory, and one more
+    renewal-desk run for Acme follows the edit, so the correction
+    is loaded as context and shapes that follow-up draft: the
+    feedback loop, demonstrable in the seeded data. A daily
+    briefer schedule and a weekly Monday portfolio-digest schedule
+    (both stub mode) and the escalation-manager's open
     escalation records complete the picture. Every draft is demo
-    data with .invalid links, clearly demo.
+    data on fictional .example accounts, clearly demo.
 
     Refuses over real data: when the stores hold records the demo
     marker does not list, seeding stops unless `confirm` is True.
@@ -1426,16 +1725,36 @@ def seed_demo(
         demo_config = replace(demo_config, csv_accounts_file=sample_csv)
 
     def run_agent(agent: str, account: str):
-        item, _draft, _agent, _route = execute_job(
-            demo_config,
-            {"agent": agent, "account": account, "text": account},
-        )
+        job = {"agent": agent, "account": account, "text": account}
+        if agent == "champion-change":
+            # The Cascade scenario, named in the job the way a CSM
+            # would name it (and in the sample CSV notes): the
+            # champion who left and the successor to rebuild with.
+            # The draft surfaces both plus the next step.
+            job["champion"] = "Tom Okafor"
+            job["successor"] = "Lee Park"
+            job["text"] = (
+                "Cascade Logistics: champion left in October. "
+                "Champion: Tom Okafor. Successor: Lee Park."
+            )
+        elif agent == "portfolio-digest":
+            job["text"] = (
+                "Monday brief: weekly portfolio digest across "
+                "the whole book"
+            )
+        item, _draft, _agent, _route = execute_job(demo_config, job)
         return item
 
+    # Snapshot the escalation ids already on file, so the marker
+    # lists only the records this seed creates. A real escalation
+    # that happens to name a demo account is never marked, and
+    # clear_demo therefore never removes it.
+    prior_escalation_ids = {
+        r.id for r in EscalationStore(config.escalations_file).list_all()
+    }
     seeded = [run_agent(agent, account) for agent, account in DEMO_RUNS]
-    renewal, briefer, risk, escalation = seeded[0], seeded[1], seeded[2], seeded[3]
-    seeded_ids = {item.id for item in seeded}
-    seeded_accounts = sorted({account for _agent, account in DEMO_RUNS})
+    renewal, briefer = seeded[0], seeded[1]
+    monday_brief = seeded[-1]
     # The queue loads once at construction, so it is built after the
     # runs: a queue built before them would not see the new drafts,
     # and saving from it would clobber them.
@@ -1444,29 +1763,83 @@ def seed_demo(
         memory=AccountMemory(config.memory_file),
         escalations=EscalationStore(config.escalations_file),
     )
+    # Showcase drafts for the remaining agents (and extra drafts
+    # for the heavy-use ones), seeded directly with no LLM call
+    # and labeled in the draft. Statuses are driven below the
+    # same way a human drives the queue.
+    showcase = []
+    for agent, account, status, body in DEMO_SHOWCASE_DRAFTS:
+        item = queue.submit(
+            agent=agent,
+            job={"agent": agent, "account": account, "text": account},
+            draft=_DEMO_SHOWCASE_LABEL + "\n\n" + body,
+            sources=[],
+        )
+        showcase.append((item, status))
+    seeded.extend(item for item, _status in showcase)
     queue.approve(briefer.id, note="Demo approval.")
+    queue.approve(
+        monday_brief.id,
+        note="Demo Monday brief: the portfolio-digest centerpiece.",
+    )
+    for item, status in showcase:
+        if status == "approved":
+            queue.approve(item.id, note="Demo approval.")
+        elif status == "edited":
+            queue.edit(
+                item.id,
+                "Demo edit: tightened by the CSM before sending.\n\n"
+                + item.draft,
+            )
+        elif status == "rejected":
+            queue.reject(
+                item.id,
+                note="Demo rejection: not the right move yet.",
+            )
     edited_text = (
         "Demo edit: lead with the renewal date, not the health score. "
         "Acme Corp renews Feb 15 ($120,000), and the SSO fix ships next "
         "week, which unblocks the signature.\n\n" + renewal.draft
     )
     queue.edit(renewal.id, edited_text)
+    # The feedback loop, in the data: the edit above is now an Acme
+    # memory record, so this follow-up run loads the correction as
+    # context. In stub mode the correction text rides in the
+    # follow-up draft's gathered context; with a real LLM it is in
+    # the prompt the draft is written from.
+    followup = run_agent(*DEMO_FOLLOWUP_RUN)
+    seeded.append(followup)
+    seeded_ids = {item.id for item in seeded}
     schedules = ScheduleStore(config.schedules_file)
-    schedule = schedules.add(
-        {
-            "agent": "briefer",
-            "account": DEMO_ACCOUNT,
-            "cadence": "daily",
-            "time": "07:00",
-            "timezone": "America/Los_Angeles",
-            "stub": True,
-        },
-        valid_agents=set(AGENTS),
-    )
+    seeded_schedules = [
+        schedules.add(
+            {
+                "agent": "briefer",
+                "account": DEMO_ACCOUNT,
+                "cadence": "daily",
+                "time": "07:00",
+                "timezone": "America/Los_Angeles",
+                "stub": True,
+            },
+            valid_agents=set(AGENTS),
+        ),
+        schedules.add(
+            {
+                "agent": "portfolio-digest",
+                "account": DEMO_PORTFOLIO_ACCOUNT,
+                "cadence": "weekly",
+                "weekday": "monday",
+                "time": "07:00",
+                "timezone": "America/Los_Angeles",
+                "stub": True,
+            },
+            valid_agents=set(AGENTS),
+        ),
+    ]
     escalations = EscalationStore(config.escalations_file)
     memory = AccountMemory(config.memory_file)
     memory_ids: dict[str, list[str]] = {}
-    for account in seeded_accounts:
+    for account, _count in memory.accounts():
         for record in memory.records_for(account):
             if record.draft_id in seeded_ids:
                 memory_ids.setdefault(account, []).append(record.id)
@@ -1474,11 +1847,11 @@ def seed_demo(
         "seeded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "approvals": [item.id for item in seeded],
         "memory": memory_ids,
-        "schedules": [schedule.id],
+        "schedules": [schedule.id for schedule in seeded_schedules],
         "escalations": [
             r.id
-            for account in seeded_accounts
-            for r in escalations.for_account(account)
+            for r in escalations.list_all()
+            if r.id not in prior_escalation_ids
         ],
     }
     merged = {
@@ -1501,23 +1874,54 @@ def seed_demo(
     counts = {
         "approvals": len(seeded),
         "memory": sum(len(ids) for ids in memory_ids.values()),
-        "schedules": 1,
+        "schedules": len(seeded_schedules),
         "escalations": len(new_marker["escalations"]),
     }
+    # Reload: queue decisions mutate the queue's loaded copies,
+    # not the item objects execute_job returned.
+    final_items = [
+        item
+        for item in ApprovalQueue(config.approvals_file).list_all()
+        if item.id in seeded_ids
+    ]
+    status_counts = {
+        status: sum(1 for item in final_items if item.status == status)
+        for status in ("approved", "edited", "rejected", "pending")
+    }
     out(
-        "Demo data seeded for %s: %d drafts (1 approved, 1 edited, "
-        "%d pending), %d memory record(s), 1 daily schedule, %d open "
-        "escalation(s). Drafts are %s."
+        "Demo data seeded for %d fictional accounts (%s): %d drafts "
+        "from %d agents (%d approved, %d edited, %d rejected, "
+        "%d pending), %d memory record(s), %d schedules (daily "
+        "briefer, Monday portfolio-digest), %d open escalation(s). "
+        "Core drafts are %s; showcase drafts for the remaining "
+        "agents are seeded demo content, labeled in the draft, "
+        "with no LLM call."
         % (
-            ", ".join(seeded_accounts),
+            len(DEMO_BOOK),
+            ", ".join(DEMO_BOOK),
             counts["approvals"],
-            counts["approvals"] - 2,
+            len({item.agent for item in seeded}),
+            status_counts["approved"],
+            status_counts["edited"],
+            status_counts["rejected"],
+            status_counts["pending"],
             counts["memory"],
+            counts["schedules"],
             counts["escalations"],
             "real responses from Ollama"
             if real_drafts
             else "stub-labeled (Ollama not reachable)",
         )
+    )
+    out(
+        "Monday brief: the approved portfolio-digest draft for the "
+        "whole book is the centerpiece, start there. Feedback loop: "
+        "the edited %s renewal correction is recorded as memory, "
+        "and a follow-up renewal-desk draft for %s was run after "
+        "the edit, so the correction shapes it. Champion departure: "
+        "the Cascade Logistics champion-change draft names the "
+        "departed champion, the successor, and the next step."
+        % (DEMO_ACCOUNT, DEMO_ACCOUNT)
     )
     if sample_csv is not None:
         out(
@@ -1534,6 +1938,9 @@ def seed_demo(
     return {
         "status": "seeded",
         "counts": counts,
+        "accounts": list(DEMO_BOOK),
+        "monday_brief_id": monday_brief.id,
+        "followup_id": followup.id,
         "real_drafts": real_drafts,
         "sample_csv": sample_csv,
     }

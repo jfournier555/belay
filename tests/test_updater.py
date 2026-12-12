@@ -113,12 +113,12 @@ class TestCheckForUpdate(unittest.TestCase):
 
 
 class TestVerifyAsset(unittest.TestCase):
-    def test_no_listing_passes(self):
+    def test_no_listing_fails_closed(self):
         with tempfile.NamedTemporaryFile("wb", delete=False) as f:
             f.write(b"data")
             path = f.name
         try:
-            self.assertTrue(updater.verify_asset(path, None))
+            self.assertFalse(updater.verify_asset(path, None))
         finally:
             os.unlink(path)
 

@@ -16,9 +16,25 @@ as the harness. Without credentials it serves stub data, same as the
 in-process tools with --stub (HARNESS_STUB=1 forces stub mode).
 
 Requires: pip install -r requirements.txt (mcp>=1.0,<2)
+
+Approval auth: approve/reject are the only tools that can execute
+writes, so they carry a minimal stdio-appropriate control. Set
+BELAY_MCP_APPROVAL_TOKEN in the server environment and callers must
+pass the same value as the `approval_token` argument to
+belay_approve_draft / belay_reject_draft (constant-time compared).
+When the env var is unset, approvals still work (existing clients
+do not break) but every approval decision prints a loud
+unauthenticated warning to stderr. List/run are unchanged: they
+only read and draft into the queue. The token is a shared secret
+between the human's client configuration and this server; treat it
+like a password and do not put it in prompts or transcripts.
 """
 
 from __future__ import annotations
+
+import hmac
+import os
+import sys
 
 from mcp.server.fastmcp import FastMCP
 
@@ -27,6 +43,41 @@ from harness.run import build_registry, execute_job
 from harness.writeback import execute_writes, parse_change_spec
 
 mcp = FastMCP("belay")
+
+APPROVAL_TOKEN_ENV = "BELAY_MCP_APPROVAL_TOKEN"
+
+
+def _check_approval_auth(approval_token: str | None) -> None:
+    """Gate an approve/reject decision.
+
+    When BELAY_MCP_APPROVAL_TOKEN is set in the server environment,
+    the caller must present the same value as `approval_token`
+    (constant-time compare); a missing or wrong token raises
+    ValueError and the draft stays pending. When it is unset,
+    enforcement is opt-in so existing clients keep working, but
+    the decision is unauthenticated and says so loudly on stderr
+    (stdout is the MCP channel and stays clean)."""
+    expected = os.environ.get(APPROVAL_TOKEN_ENV)
+    if not expected:
+        print(
+            "WARNING: Belay MCP approval decided WITHOUT "
+            "authentication: %s is not set, so any MCP client that "
+            "can reach this server can approve drafts and execute "
+            "writes. Set %s in the server environment and pass the "
+            "same value as approval_token to belay_approve_draft / "
+            "belay_reject_draft to require it."
+            % (APPROVAL_TOKEN_ENV, APPROVAL_TOKEN_ENV),
+            file=sys.stderr,
+        )
+        return
+    if not approval_token or not hmac.compare_digest(
+        str(approval_token), expected
+    ):
+        raise ValueError(
+            "Approval denied: a valid approval_token is required "
+            "(%s is set on the server). The draft was not decided."
+            % APPROVAL_TOKEN_ENV
+        )
 
 
 def _queue(config: Config) -> ApprovalQueue:
@@ -140,12 +191,18 @@ def list_approvals(config: Config | None = None) -> dict:
 
 
 def approve_draft(
-    config: Config | None = None, item_id: str = "", note: str | None = None
+    config: Config | None = None,
+    item_id: str = "",
+    note: str | None = None,
+    approval_token: str | None = None,
 ) -> dict:
     """Approve a draft. A read-only draft just leaves the queue; a
     write draft executes its plan through the approval choke point,
     exactly once per op, and the results are recorded on the item.
-    This is the same decision the CLI and the dashboard make."""
+    This is the same decision the CLI and the dashboard make.
+    When BELAY_MCP_APPROVAL_TOKEN is set on the server,
+    `approval_token` must match it or the approval is denied."""
+    _check_approval_auth(approval_token)
     config = config or Config.from_env()
     queue = _queue(config)
     try:
@@ -166,10 +223,16 @@ def approve_draft(
 
 
 def reject_draft(
-    config: Config | None = None, item_id: str = "", note: str | None = None
+    config: Config | None = None,
+    item_id: str = "",
+    note: str | None = None,
+    approval_token: str | None = None,
 ) -> dict:
     """Reject a draft. It stays in the file as a record, and the
-    decision is recorded as memory for the account."""
+    decision is recorded as memory for the account. When
+    BELAY_MCP_APPROVAL_TOKEN is set on the server, `approval_token`
+    must match it or the rejection is denied."""
+    _check_approval_auth(approval_token)
     config = config or Config.from_env()
     queue = _queue(config)
     try:
@@ -221,23 +284,50 @@ def belay_list_approvals() -> dict:
 
 
 @mcp.tool()
-def belay_approve_draft(item_id: str, note: str | None = None) -> dict:
+def belay_approve_draft(
+    item_id: str,
+    note: str | None = None,
+    approval_token: str | None = None,
+) -> dict:
     """Approve a draft from Belay's approval queue. A read-only draft
     just leaves the queue; a write draft executes its plan, exactly
-    once per op, and the results come back in the response."""
-    return approve_draft(item_id=item_id, note=note)
+    once per op, and the results come back in the response. If the
+    server was started with BELAY_MCP_APPROVAL_TOKEN set, pass the
+    same secret as approval_token; without it the approval is
+    denied and the draft stays pending."""
+    return approve_draft(
+        item_id=item_id, note=note, approval_token=approval_token
+    )
 
 
 @mcp.tool()
-def belay_reject_draft(item_id: str, note: str | None = None) -> dict:
+def belay_reject_draft(
+    item_id: str,
+    note: str | None = None,
+    approval_token: str | None = None,
+) -> dict:
     """Reject a draft from Belay's approval queue. It stays on file as
-    a record."""
-    return reject_draft(item_id=item_id, note=note)
+    a record. If the server was started with
+    BELAY_MCP_APPROVAL_TOKEN set, pass the same secret as
+    approval_token; without it the rejection is denied."""
+    return reject_draft(
+        item_id=item_id, note=note, approval_token=approval_token
+    )
 
 
 def main() -> int:
     """Serve Belay as an MCP server over stdio. Blocks until the client
     disconnects (Ctrl-C)."""
+    if not os.environ.get(APPROVAL_TOKEN_ENV):
+        print(
+            "WARNING: Belay MCP approvals are UNAUTHENTICATED: %s is "
+            "not set, so any MCP client that can reach this server "
+            "can approve drafts and execute writes. Set %s in the "
+            "server environment to require an approval_token on "
+            "belay_approve_draft / belay_reject_draft."
+            % (APPROVAL_TOKEN_ENV, APPROVAL_TOKEN_ENV),
+            file=sys.stderr,
+        )
     mcp.run()
     return 0
 

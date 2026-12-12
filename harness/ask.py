@@ -6,6 +6,8 @@ call: the question/work split is cheap on purpose.
 """
 
 from dataclasses import dataclass
+from .llm import wrap_llm
+from .privacy import agent_context
 from .squad import run_squad
 from .summarizer import TokenBudget, estimate_tokens
 from .agents.core import _gather_with_results, _build_prompt, _extract_account, _memory_context
@@ -108,15 +110,16 @@ def _answer_with_squad(question: str, registry, llm, budget: TokenBudget, job: d
         prompt, system_prompt, sources, links, job_data = _build_question_prompt(
             question, registry, budget, job
         )
-        result = run_squad(
-            prompt,
-            system_prompt,
-            llm,
-            question=question,
-            sources=sources,
-            links=links,
-            job=job_data,
-        )
+        with agent_context("ask"):
+            result = run_squad(
+                prompt,
+                system_prompt,
+                llm,
+                question=question,
+                sources=sources,
+                links=links,
+                job=job_data,
+            )
     except Exception:
         return None
     if result is None or not result.text.strip():
@@ -131,6 +134,14 @@ def _answer_with_squad(question: str, registry, llm, budget: TokenBudget, job: d
 
 
 def answer_question(question: str, registry, llm, budget: TokenBudget, job: dict | None = None, squad: bool = False) -> AskAnswer:
+    # Guarded like execute_job: privacy scrubbing plus a ledger
+    # record per completion. The CLI wraps with its config first
+    # (a no-op here then); the dashboard path holds no config at
+    # this call site, so wrap_llm falls back to the environment
+    # mode and the default ledger file. Squad spokes share the
+    # wrapper, so their completions are guarded and recorded too,
+    # labeled "ask" even in worker threads.
+    llm = wrap_llm(llm, agent="ask")
     if squad:
         squad_answer = _answer_with_squad(question, registry, llm, budget, job)
         if squad_answer is not None:
@@ -142,7 +153,8 @@ def answer_question(question: str, registry, llm, budget: TokenBudget, job: dict
     )
 
     try:
-        response_text = llm.complete(prompt, system=system_prompt)
+        with agent_context("ask"):
+            response_text = llm.complete(prompt, system=system_prompt)
     except Exception:
         response_text = "I am unable to answer this question at the moment."
 

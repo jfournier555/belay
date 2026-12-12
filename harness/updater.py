@@ -4,9 +4,18 @@ Once a day at most, Belay asks GitHub for the latest release of
 jfournier555/belay and compares its publish date with the running
 version. A newer release shows a banner in the CLI and the
 dashboard; `belay update` downloads the release asset, verifies
-its SHA256 against the release's SHA256SUMS when one is present,
-stages the replace next to the running install, and rolls back when
-the new version fails to start.
+its SHA256 against the release's SHA256SUMS (required: a release
+without one, or an asset the listing does not name, is refused,
+never staged unverified), stages the replace next to the running
+install, and rolls back when the new version fails to start.
+
+Signing is BLOCKED, not done: the binaries are unsigned because
+code signing needs an Apple Developer account (macOS notarization)
+and a Windows code-signing certificate, neither of which is
+available. SHA256SUMS therefore proves integrity against the
+listing published with the release (corruption, a swapped asset),
+not publisher authenticity the way a signature would. Do not fake
+a signature check here; revisit when certificates exist.
 
 The replace is staged, never in place: the running binary is
 untouchable while it runs (Windows locks it outright), so the new
@@ -25,6 +34,7 @@ backup; the dmg is always unmounted.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import shutil
@@ -132,18 +142,21 @@ def _sha256_file(path: str) -> str:
 def verify_asset(path: str, sha256sums: str | None) -> bool:
     """Verify a downloaded asset against a SHA256SUMS listing.
 
-    No listing means nothing to verify against, so True (the
-    caller says so in its output). A listing that names the asset
-    must match its hash; a listing that does not name it fails
-    closed. The asset name is matched by its basename, since the
-    listing carries bare filenames."""
-    if not sha256sums:
-        return True
+    Fails CLOSED in every unverifiable case: a missing listing
+    (None), an empty/whitespace listing, a listing that does not
+    name the asset, and a hash mismatch all return False. Only a
+    listing that names the asset (by basename, since the listing
+    carries bare filenames) with a matching hash returns True.
+    There is no unverified-install path."""
+    if not sha256sums or not sha256sums.strip():
+        return False
     name = os.path.basename(path)
     for line in sha256sums.splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[1].lstrip("*") == name:
-            return parts[0].lower() == _sha256_file(path)
+            return hmac.compare_digest(
+                parts[0].lower(), _sha256_file(path)
+            )
     return False
 
 
@@ -184,9 +197,11 @@ def _verify_staged(staged: str) -> bool:
     """True when a staged file is safe to swap in: it exists, is
     non-empty, and its bytes match what was downloaded. The
     `<name>.new.sha256` sidecar written at stage time is the exact
-    check; without it, the hash must appear in the release
-    SHA256SUMS in the data dir when one was saved; with neither,
-    only the size check applies."""
+    check and is authoritative when present (a malformed sidecar
+    fails); without it, the hash must appear in the release
+    SHA256SUMS saved in the data dir. With neither, verification
+    is impossible and this fails CLOSED: the staged file is
+    discarded and the user re-runs `belay update`."""
     try:
         if not os.path.isfile(staged) or os.path.getsize(staged) == 0:
             return False
@@ -194,12 +209,13 @@ def _verify_staged(staged: str) -> bool:
         return False
     digest = _sha256_file(staged)
     sidecar = staged + ".sha256"
-    try:
-        with open(sidecar, "r", encoding="utf-8") as f:
-            recorded = f.read().strip().split()[0].lower()
-        return recorded == digest
-    except (OSError, IndexError):
-        pass
+    if os.path.exists(sidecar):
+        try:
+            with open(sidecar, "r", encoding="utf-8") as f:
+                recorded = f.read().strip().split()[0].lower()
+        except (OSError, IndexError):
+            return False
+        return hmac.compare_digest(recorded, digest)
     sums_path = os.path.join(data_dir(), "SHA256SUMS")
     try:
         with open(sums_path, "r", encoding="utf-8") as f:
@@ -209,9 +225,9 @@ def _verify_staged(staged: str) -> bool:
                 if line.split()
             }
     except OSError:
-        return True
+        return False
     if not listed:
-        return True
+        return False
     return digest in listed
 
 
@@ -458,8 +474,11 @@ def update(
     """Run a full update: check, download the asset for this
     platform, verify it, stage it. Returns a report dict with a
     `status` key: "up-to-date", "no-release", "staged",
-    "verify-failed", or "no-asset". The staged file is swapped in
-    on the next launch."""
+    "verify-failed", or "no-asset". A "verify-failed" report also
+    carries a `detail` saying why (no SHA256SUMS on the release,
+    an empty listing, or a hash mismatch / unlisted asset): every
+    one of those refuses the download, nothing is staged
+    unverified. The staged file is swapped in on the next launch."""
     install_path = install_path or sys.executable
     release = fetch_latest_release(urlopen=urlopen)
     if release is None:
@@ -467,40 +486,80 @@ def update(
     if not is_newer(release):
         return {"status": "up-to-date", "version": __version__}
     assets = release.get("assets") or []
+    # Prefer the exact self-update asset per platform (the release
+    # also ships installers: Belay-Setup-*.exe, .deb, .AppImage,
+    # which are for humans, not for the staged swap).
+    if sys.platform.startswith("win"):
+        wanted = ("belay.exe",)
+        suffixes = (".exe",)
+    elif sys.platform == "darwin":
+        wanted = ("belay-macos.dmg",)
+        suffixes = (".dmg",)
+    else:
+        wanted = ("belay-linux",)
+        suffixes = (".tar.gz", ".zip", ".appimage")
     asset = None
     for candidate in assets:
-        name = str(candidate.get("name", "")).lower()
-        if sys.platform.startswith("win") and name.endswith(".exe"):
-            asset = candidate
-            break
-        if sys.platform == "darwin" and name.endswith(".dmg"):
-            asset = candidate
-            break
-        if (
-            not sys.platform.startswith("win")
-            and sys.platform != "darwin"
-            and name.endswith((".tar.gz", ".zip", ".AppImage"))
-        ):
+        if str(candidate.get("name", "")).lower() in wanted:
             asset = candidate
             break
     if asset is None:
+        for candidate in assets:
+            name = str(candidate.get("name", "")).lower()
+            if name.endswith(suffixes) and "setup" not in name:
+                asset = candidate
+                break
+    if asset is None:
         return {"status": "no-asset", "version": release.get("tag_name")}
     sha256sums = None
+    sums_error = None
     for candidate in assets:
         if str(candidate.get("name", "")).lower() == "sha256sums":
-            sha256sums = download_asset(
-                candidate["browser_download_url"],
-                os.path.join(data_dir(), "SHA256SUMS"),
-                urlopen=urlopen,
-            )
-            with open(sha256sums, "r", encoding="utf-8") as f:
-                sha256sums = f.read()
+            try:
+                sums_path = download_asset(
+                    candidate["browser_download_url"],
+                    os.path.join(data_dir(), "SHA256SUMS"),
+                    urlopen=urlopen,
+                )
+                with open(sums_path, "r", encoding="utf-8") as f:
+                    sha256sums = f.read()
+            except Exception as exc:  # noqa: BLE001 - fail closed below
+                sums_error = exc
             break
+    if sha256sums is None or not sha256sums.strip():
+        if sums_error is not None:
+            detail = (
+                "the release SHA256SUMS could not be downloaded (%s); "
+                "refusing to install an unverified download" % sums_error
+            )
+        elif sha256sums is None:
+            detail = (
+                "the release publishes no SHA256SUMS; refusing to "
+                "install an unverified download"
+            )
+        else:
+            detail = (
+                "the release SHA256SUMS is empty; refusing to "
+                "install an unverified download"
+            )
+        return {
+            "status": "verify-failed",
+            "version": release.get("tag_name"),
+            "detail": detail,
+        }
     dest = os.path.join(data_dir(), str(asset["name"]))
     download_asset(asset["browser_download_url"], dest, urlopen=urlopen)
     if not verify_asset(dest, sha256sums):
         os.unlink(dest)
-        return {"status": "verify-failed", "version": release.get("tag_name")}
+        return {
+            "status": "verify-failed",
+            "version": release.get("tag_name"),
+            "detail": (
+                "the downloaded asset does not match the release "
+                "SHA256SUMS (hash mismatch, or the asset is not "
+                "listed); discarded, nothing was changed"
+            ),
+        }
     staged = stage_update(dest, install_path)
     return {
         "status": "staged",

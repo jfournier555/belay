@@ -1,6 +1,6 @@
 # Belay
 
-**A sales co-pilot.** Current version: **v0.20.5**, 28 agents, 10 connectors, 1396 tests, all passing.
+**A sales co-pilot.** Current version: **v0.20.6**, 28 agents, 10 connectors, 1474 tests, all passing.
 
 ![Belay: A sales co-pilot. You pilot, Belay drafts with sources, nothing leaves without approval. Red rock mountains at golden hour.](assets/belay-banner.jpg)
 
@@ -78,7 +78,7 @@ Then run the first-run wizard. It asks one question with two answers:
 .venv/bin/python -m harness.run setup
 ```
 
-1. **Fill with Demo data?** Seeds the stores with 4 demo drafts (one approved, one edited, two pending), 2 memory records, a daily schedule, and 3 open escalations, so the dashboard shows a lived-in harness instead of empty views. The drafts are generated through Ollama when it is reachable (real responses); otherwise they are stub-labeled and the output says so plainly. Refuses to seed over real data without explicit confirmation; clear it anytime with `python -m harness.run setup --clear-demo`.
+1. **Fill with Demo data?** Seeds the stores with a fictional 10-account book across health states (healthy, at-risk, champion departed, expansion-ready, renewals in about 30/60/90 days): 40 drafts from all 28 agents at varying degrees of usage (6 approved, 3 edited, 2 rejected, 29 pending), the approved Monday brief (portfolio digest) as the centerpiece, a champion-departure scenario, an edit correction recorded as memory with a follow-up draft that uses it, 11 memory records, 2 schedules, and 1 open escalation, so the dashboard shows a lived-in harness instead of empty views. Core drafts are generated through Ollama when it is reachable (real responses); otherwise they are stub-labeled and the output says so plainly. Showcase drafts for the remaining agents are seeded demo content, labeled in the draft, with no LLM call, so seeding stays fast. Refuses to seed over real data without explicit confirmation; clear it anytime with `python -m harness.run setup --clear-demo`.
 2. **Run Setup Wizard?** Walks the LLM provider choice plus the ten connectors (Salesforce, Slack, Gong, HubSpot, Gmail, Zoom, Zendesk, Linear, Google Calendar, CSV), writes them to `.env` preserving existing entries, and verifies each one live where a check exists. Secrets are never printed.
 
 ### The LLM: Ollama is the default
@@ -509,6 +509,55 @@ Tools: `belay_list_agents`, `belay_run_agent` (agent, account, optional
 text, changes, stub), `belay_list_approvals`, `belay_approve_draft`,
 `belay_reject_draft`.
 
+Approval decisions can require a token: set
+`BELAY_MCP_APPROVAL_TOKEN` in the server environment and pass the same
+value as `approval_token` to the approve/reject tools. Treat it like a
+password and supply it from the MCP client configuration, never from a
+prompt. When the variable is unset, decisions still work but the server
+warns on stderr that they are unauthenticated.
+
+## Privacy switch and token ledger
+
+Every model completion passes a privacy guard before the prompt leaves
+the harness. Modes, set with `BELAY_PRIVACY_MODE` (per agent:
+`BELAY_PRIVACY_MODE_<AGENT>`, for example
+`BELAY_PRIVACY_MODE_BRIEFER=secrets_only`):
+
+- **strict** (default): secrets, emails, phones, and detectable person
+  and company names are replaced with deterministic placeholders
+  (`[PERSON_1]`, `[COMPANY_1]`, `[SECRET_1]`) before the model sees the
+  prompt, then restored in the draft before it reaches the approval
+  queue.
+- **secrets_only**: secrets are scrubbed, names stay. For research
+  agents that need real names to look anything up.
+- **bypass**: no scrubbing. Explicit opt-in only, and every bypassed
+  completion is logged.
+
+The scrubber is deterministic pattern matching, not named-entity
+recognition: it catches labeled fields, emails, phones, key/token
+shapes, and name-shaped sequences near labels and titles. It is a
+guardrail, not a guarantee that every identifier is caught.
+
+The token ledger records each completion: agent, model, route
+(local/cloud/stub), input and output tokens. Counts the provider
+reports are recorded as measured; counts Belay estimates are labeled
+estimated. Read the receipt with `belay tokens`, or in the dashboard
+token panel. The ledger reports calls and tokens only.
+
+## Security notes
+
+- Credentials live in the OS keychain. Reading secrets from the
+  environment or `.env` now requires explicit opt-in:
+  `BELAY_ALLOW_ENV_SECRETS=1`. Without it, env secrets are refused and
+  the warning names the fix (`belay secrets migrate`). Existing
+  `.env`-only installs must migrate or opt in.
+- `belay update` requires the release `SHA256SUMS` listing and refuses
+  to stage an asset it cannot verify against it. Binaries are not
+  code-signed yet (no signing certificates), so the checksum proves
+  the download matches the release listing, not publisher identity.
+- Gathered connector context is fenced as untrusted data in agent
+  prompts, and dashboard rendering escapes connector data.
+
 ## Dashboard
 
 The dashboard is the UI the CSM operates from. It is the single
@@ -618,7 +667,7 @@ in-process connector tools.
 
 ## What is real vs scaffolded
 
-**Real, tested (1,274 unit tests, all passing):**
+**Real, tested (1,474 unit tests, all passing):**
 - Router (explicit, keyword, small-model LLM, default), tool registry
   (summary-first), approval queue (file-backed, persists), token budget,
   stub LLM, OpenAI-compatible LLM client (tested with a mocked transport).

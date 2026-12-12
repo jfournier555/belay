@@ -64,6 +64,8 @@ class TestSecrets(unittest.TestCase):
         for key in secrets.SECRET_KEYS:
             os.environ.pop(key, None)
         secrets.fallback_keys.clear()
+        secrets.blocked_keys.clear()
+        os.environ.pop("BELAY_ALLOW_ENV_SECRETS", None)
 
     def tearDown(self):
         os.environ.clear()
@@ -88,6 +90,7 @@ class TestSecrets(unittest.TestCase):
         self.assertEqual(secrets.get_secret("SLACK_BOT_TOKEN"), "xoxb-keychain")
 
     def test_env_fallback_when_keychain_empty(self):
+        os.environ["BELAY_ALLOW_ENV_SECRETS"] = "1"
         os.environ["SLACK_BOT_TOKEN"] = "xoxb-env"
         self.assertEqual(
             secrets.get_secret("SLACK_BOT_TOKEN", warn=False), "xoxb-env"
@@ -117,6 +120,7 @@ class TestSecrets(unittest.TestCase):
     def test_env_fallback_when_keyring_missing(self):
         real = secrets._keyring
         secrets._keyring = lambda: None
+        os.environ["BELAY_ALLOW_ENV_SECRETS"] = "1"
         os.environ["SLACK_BOT_TOKEN"] = "xoxb-env"
         self.assertEqual(
             secrets.get_secret("SLACK_BOT_TOKEN", warn=False), "xoxb-env"

@@ -290,7 +290,23 @@ def token_budget_state(queue: ApprovalQueue, config: Config) -> dict:
         "estimated_tokens_pending": sum(
             estimate_tokens(item.draft) for item in pending
         ),
+        "ledger": _token_ledger_summary(config),
     }
+
+
+def _token_ledger_summary(config: Config) -> dict:
+    """Token-ledger receipt totals for the dashboard. Measured and
+    estimated counts only; no monetary or counterfactual figures.
+    A missing or unreadable ledger reads as empty, never a crash."""
+    try:
+        from .usage_logger import token_ledger_summary
+
+        return token_ledger_summary(getattr(config, "usage_file", None))
+    except Exception:  # noqa: BLE001 - dashboard state must not crash
+        return {"calls": 0, "tokens_in": 0, "tokens_out": 0,
+                "tokens_total": 0, "local_calls": 0, "cloud_calls": 0,
+                "stub_calls": 0, "measured_calls": 0,
+                "estimated_calls": 0}
 
 
 def _split_stub_draft(draft: str) -> tuple[str, str | None]:
@@ -630,11 +646,17 @@ def _md_inline(text: str) -> str:
     escaped = html.escape(text)
     escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
-    escaped = re.sub(
-        r"\[([^\]]+)\]\(([^)\s]+)\)",
-        r'<a href="\2">\1</a>',
-        escaped,
-    )
+    def _link(match: re.Match) -> str:
+        url = match.group(2)
+        cleaned = re.sub(r"[\x00-\x20]", "", url)
+        if cleaned.startswith("//") or cleaned.startswith("/\\"):
+            return match.group(1)
+        scheme = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*):", cleaned)
+        if scheme and scheme.group(1).lower() not in ("http", "https", "mailto"):
+            return match.group(1)
+        return '<a href="%s">%s</a>' % (url, match.group(1))
+
+    escaped = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", _link, escaped)
     return escaped
 
 
@@ -1894,7 +1916,7 @@ def create_app(
         # request comes back as kind "work" with the draft job it
         # would become, never queued.
         from .ask import ask
-        from .llm import get_llm
+        from .llm import get_llm, wrap_llm
         from .summarizer import TokenBudget
 
         text = str(body.get("text", "") or "").strip()
@@ -1908,7 +1930,7 @@ def create_app(
         kind, result = ask(
             text,
             get_registry(),
-            get_llm(cfg),
+            wrap_llm(get_llm(cfg), config=cfg, agent="ask"),
             TokenBudget(cfg.effective_token_budget),
             job,
             squad=squad,

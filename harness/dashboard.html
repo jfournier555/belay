@@ -446,8 +446,62 @@
 </div>
 <script>
 function esc(s) {
+  // Escape for both text and double-quoted attribute contexts:
+  // quotes are escaped too, so a value interpolated into
+  // href="..."/data-id="..." cannot break out of the attribute.
   return String(s == null ? "" : s)
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function safeUrl(u) {
+  // Allow only http(s), mailto, and same-page/relative links.
+  // Anything else (javascript:, data:, vbscript:, protocol-relative
+  // //host, ...) becomes "#": connector data must never be able to
+  // plant a click-to-execute link. Control characters and spaces
+  // are stripped first because browsers ignore them inside a
+  // scheme ("java\tscript:" still executes).
+  var url = String(u == null ? "" : u).replace(/[\u0000-\u0020\u007f]/g, "");
+  if (/^(https?:\/\/|mailto:)/i.test(url)) return url;
+  if (/^#[^\s]*$/.test(url)) return url;
+  if (/^\/(?![\/\\])/.test(url) || /^\.\.?\//.test(url)) return url;
+  return "#";
+}
+function safeHtml(html) {
+  // Help/tour bodies arrive as server-rendered HTML (markdown from
+  // the bundled help source, escaped server-side). Render them
+  // through an allowlist anyway: only inert formatting tags
+  // survive, every attribute is dropped except a safe href, and
+  // script/style/frame/form content is removed outright. If the
+  // help source or its renderer ever carries connector data, it
+  // still cannot execute here.
+  var doc = new DOMParser().parseFromString(String(html == null ? "" : html), "text/html");
+  var allowed = { A: 1, P: 1, UL: 1, OL: 1, LI: 1, H2: 1, H3: 1, H4: 1,
+    STRONG: 1, B: 1, EM: 1, I: 1, CODE: 1, PRE: 1, BLOCKQUOTE: 1, BR: 1,
+    SPAN: 1, DIV: 1 };
+  var drop = { SCRIPT: 1, STYLE: 1, IFRAME: 1, OBJECT: 1, EMBED: 1,
+    FORM: 1, INPUT: 1, BUTTON: 1, TEXTAREA: 1, SELECT: 1, IMG: 1,
+    SVG: 1, MATH: 1, LINK: 1, META: 1, BASE: 1, TITLE: 1, NOSCRIPT: 1,
+    TEMPLATE: 1, VIDEO: 1, AUDIO: 1, SOURCE: 1, CANVAS: 1 };
+  var nodes = Array.prototype.slice.call(doc.body.querySelectorAll("*"));
+  nodes.forEach(function (node) {
+    if (!node.parentNode) return;
+    if (drop[node.tagName]) { node.remove(); return; }
+    if (!allowed[node.tagName]) {
+      // Unwrap: keep the (already walked) children, drop the tag.
+      while (node.firstChild) node.parentNode.insertBefore(node.firstChild, node);
+      node.remove();
+      return;
+    }
+    Array.prototype.slice.call(node.attributes).forEach(function (attr) {
+      if (node.tagName === "A" && attr.name === "href") {
+        node.setAttribute("href", safeUrl(attr.value));
+      } else {
+        node.removeAttribute(attr.name);
+      }
+    });
+    if (node.tagName === "A") node.setAttribute("rel", "noopener");
+  });
+  return doc.body.innerHTML;
 }
 var currentView = "overview";
 var lastState = null;
@@ -492,9 +546,9 @@ async function loadState() {
   render(state);
 }
 function statCard(label, num, hint, warn) {
-  return '<div class="stat"><div class="num' + (warn ? " warn" : "") + '">' + num + '</div>' +
-    '<div class="label">' + label + '</div>' +
-    '<div class="hint">' + hint + '</div></div>';
+  return '<div class="stat"><div class="num' + (warn ? " warn" : "") + '">' + esc(num) + '</div>' +
+    '<div class="label">' + esc(label) + '</div>' +
+    '<div class="hint">' + esc(hint) + '</div></div>';
 }
 function render(state) {
   var llmLabel = "";
@@ -527,7 +581,7 @@ function render(state) {
     statCard("Write drafts pending", o.write_drafts_pending, "pending drafts carrying a write plan", o.write_drafts_pending > 0);
   document.getElementById("sources").innerHTML = state.sources.map(function (src) {
     return '<div class="source"><span class="name">' + esc(src.name) + '</span>' +
-      '<span class="pill ' + src.status + '">' + src.status + '</span>' +
+      '<span class="pill ' + esc(src.status) + '">' + esc(src.status) + '</span>' +
       '<div class="detail">' + esc(src.detail) + '</div></div>';
   }).join("");
   renderAgents(state);
@@ -550,9 +604,14 @@ function render(state) {
   document.getElementById("tokens").innerHTML =
     (t.unlimited
       ? '<div class="token-line">Token budget per job: <b>Unlimited</b> (local Ollama, tokens not counted)</div>'
-      : '<div class="token-line">Token budget per job: <b>' + t.effective_token_budget + '</b></div>') +
-    '<div class="token-line">Pending drafts: <b>' + t.pending_drafts + '</b></div>' +
-    '<div class="token-line">Estimated tokens in pending drafts: <b>' + t.estimated_tokens_pending + '</b> (computed from draft text)</div>' +
+      : '<div class="token-line">Token budget per job: <b>' + esc(t.effective_token_budget) + '</b></div>') +
+    '<div class="token-line">Pending drafts: <b>' + esc(t.pending_drafts) + '</b></div>' +
+    '<div class="token-line">Estimated tokens in pending drafts: <b>' + esc(t.estimated_tokens_pending) + '</b> (computed from draft text)</div>' +
+    (t.ledger ? '<div class="token-line">Token ledger: <b>' + esc(t.ledger.calls) + ' call(s)</b>, ' +
+      esc(t.ledger.tokens_in) + ' in / ' + esc(t.ledger.tokens_out) + ' out (' +
+      esc(t.ledger.local_calls) + ' local, ' + esc(t.ledger.cloud_calls) + ' cloud, ' +
+      esc(t.ledger.stub_calls) + ' stub; ' + esc(t.ledger.measured_calls) + ' measured, ' +
+      esc(t.ledger.estimated_calls) + ' estimated)</div>' : '') +
     '<div class="note">The queue file does not store token counts per draft; ' +
     'this estimate is computed live from the draft text. ' +
     (t.unlimited
@@ -673,7 +732,7 @@ function wizardStepsHtml() {
   return steps.map(function (label, i) {
     var n = i + 1;
     var cls = n === wizardStep ? "current" : (n < wizardStep ? "done" : "");
-    return '<span class="step ' + cls + '">' + label + '</span>';
+    return '<span class="step ' + cls + '">' + esc(label) + '</span>';
   }).join("");
 }
 function renderWizardStep() {
@@ -880,10 +939,10 @@ function renderAgents(state) {
   document.getElementById("agents").innerHTML = state.agents.map(function (a) {
     return '<div class="agent"><span class="name">' + esc(a.display_name) + '</span>' +
       '<span class="pill ' + (a.status === "implemented" ? "live" : "planned") + '">' +
-      a.status + '</span>' +
+      esc(a.status) + '</span>' +
       '<div class="desc">' + esc(a.description) + '</div>' +
       '<div class="meta">' + (a.last_run
-        ? "last run " + esc(a.last_run) + " · " + a.drafts + " draft" + (a.drafts === 1 ? "" : "s")
+        ? "last run " + esc(a.last_run) + " · " + esc(a.drafts) + " draft" + (a.drafts === 1 ? "" : "s")
         : "never run") + '</div></div>';
   }).join("");
 }
@@ -921,7 +980,7 @@ function writesHtml(item) {
 }
 function queueItemHtml(item) {
   var links = (item.links || []).map(function (l) {
-    return '<a href="' + esc(l.url) + '" target="_blank" rel="noopener">' +
+    return '<a href="' + esc(safeUrl(l.url)) + '" target="_blank" rel="noopener">' +
       esc(l.label) + '</a>';
   }).join(" · ");
   var linksLine = links
@@ -990,7 +1049,11 @@ function renderQueue(state) {
   });
 }
 function openEditor(id) {
-  var itemEl = document.querySelector('.queue-item[data-item="' + id + '"]');
+  var itemEl = null;
+  document.querySelectorAll(".queue-item").forEach(function (el) {
+    if (el.dataset.item === id) itemEl = el;
+  });
+  if (!itemEl) return;
   var draftEl = itemEl.querySelector(".draft");
   var slot = itemEl.querySelector(".edit-slot");
   slot.innerHTML = '<textarea class="edit-box">' + esc(draftEl.textContent) + '</textarea>' +
@@ -1016,7 +1079,7 @@ function renderSweep(state) {
   var el = document.getElementById("sweep");
   var sw = state.sweep || { ran_at: null, results: [], gaps: [] };
   var head = '<div class="actions"><button class="approve small" data-run-sweep>Run sweep</button>' +
-    (sw.ran_at ? '<span class="note">Last run ' + esc(sw.ran_at) + ' · ' + sw.accounts + ' account' +
+    (sw.ran_at ? '<span class="note">Last run ' + esc(sw.ran_at) + ' · ' + esc(sw.accounts) + ' account' +
       (sw.accounts === 1 ? "" : "s") + '</span>' : "") + '</div>';
   if (!sw.ran_at) {
     el.innerHTML = head + '<div class="empty">No sweep yet. Run one to rank the whole book by risk, worst first.</div>';
@@ -1058,7 +1121,7 @@ function renderMemory(state) {
         (r.correction ? '<div class="correction">' + esc(r.correction) + '</div>' : "") +
         '</div>';
     }).join("");
-    return '<div class="card"><h2>' + esc(acct.account) + ' (' + acct.count + ' record' +
+    return '<div class="card"><h2>' + esc(acct.account) + ' (' + esc(acct.count) + ' record' +
       (acct.count === 1 ? "" : "s") + ')</h2>' + records +
       '<div class="actions"><button class="reject small" data-account="' + esc(acct.account) +
       '" data-clear-memory>Forget this account</button></div></div>';
@@ -1170,7 +1233,11 @@ function renderMcp(state) {
   el.innerHTML = list;
   el.querySelectorAll("[data-probe]").forEach(function (btn) {
     btn.addEventListener("click", async function () {
-      var slot = el.querySelector('.probe-slot[data-server="' + btn.dataset.id + '"]');
+      var slot = null;
+      el.querySelectorAll(".probe-slot").forEach(function (s) {
+        if (s.dataset.server === btn.dataset.id) slot = s;
+      });
+      if (!slot) return;
       slot.innerHTML = '<div class="note">Probing…</div>';
       try {
         var res = await api("/api/mcp-servers/" + encodeURIComponent(btn.dataset.id) + "/tools");
@@ -1276,7 +1343,7 @@ document.getElementById("ask-form").addEventListener("submit", async function (e
   btn.disabled = false;
   if (res.kind === "answer") {
     var links = (res.links || []).map(function (l) {
-      return '<a href="' + esc(l.url) + '" target="_blank" rel="noopener">' + esc(l.label) + '</a>';
+      return '<a href="' + esc(safeUrl(l.url)) + '" target="_blank" rel="noopener">' + esc(l.label) + '</a>';
     }).join(" ");
     var sources = (res.sources || []).length ? '<div class="note">Sources: ' + esc(res.sources.join(", ")) + '</div>' : "";
     var squadNote = res.squad ? ' <span class="pill">SQUAD</span>' : "";
@@ -1533,12 +1600,12 @@ function renderEffort() {
   });
   var head = cols.map(function (c) {
     var arrow = effortSort.key === c[0] ? (effortSort.dir === -1 ? " ▼" : " ▲") : "";
-    return '<th data-sort="' + c[0] + '" style="cursor: pointer;">' + c[1] + arrow + '</th>';
+    return '<th data-sort="' + esc(c[0]) + '" style="cursor: pointer;">' + esc(c[1]) + arrow + '</th>';
   }).join("");
   var rows = sorted.map(function (r) {
     var gong = r.gong_minutes == null
       ? "—"
-      : r.gong_minutes + " min" + (r.gong_calls != null ? " (" + r.gong_calls + " calls)" : "");
+      : esc(r.gong_minutes) + " min" + (r.gong_calls != null ? " (" + esc(r.gong_calls) + " calls)" : "");
     return '<tr><td><b>' + dash(r.account) + '</b></td>' +
       '<td>' + money(r.renewal_value) + '</td>' +
       '<td>' + dash(r.next_renewal) + '</td>' +
@@ -1597,12 +1664,12 @@ function renderHelpSection() {
       return (s.title + " " + s.html.replace(/<[^>]+>/g, " ")).toLowerCase().indexOf(q) !== -1;
     });
     content.innerHTML = hits.length
-      ? hits.map(function (s) { return '<h2>' + esc(s.title) + '</h2>' + s.html; }).join("")
+      ? hits.map(function (s) { return '<h2>' + esc(s.title) + '</h2>' + safeHtml(s.html); }).join("")
       : '<div class="empty">No help matches "' + esc(q) + '".</div>';
     return;
   }
   var sec = sections.filter(function (s) { return s.id === helpCurrent; })[0] || sections[0];
-  content.innerHTML = sec ? '<h2>' + esc(sec.title) + '</h2>' + sec.html : "";
+  content.innerHTML = sec ? '<h2>' + esc(sec.title) + '</h2>' + safeHtml(sec.html) : "";
 }
 document.getElementById("help-search").addEventListener("input", function () {
   if (helpData) renderHelpSection();
@@ -1612,7 +1679,7 @@ function renderTourStep() {
   var step = tourSteps[tourStep];
   document.getElementById("tour-title").textContent =
     "Step " + (tourStep + 1) + " of " + tourSteps.length + ": " + step.title;
-  document.getElementById("tour-body").innerHTML = step.html || "";
+  document.getElementById("tour-body").innerHTML = safeHtml(step.html || "");
   document.getElementById("tour-progress").textContent =
     "From the Help tab (Tutorial). Dismiss any time; reopen with Take a Tour.";
   document.getElementById("tour-back").style.display = tourStep === 0 ? "none" : "";

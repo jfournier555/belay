@@ -3,11 +3,16 @@ plaintext .env file.
 
 macOS Keychain, Windows Credential Manager, and the Linux Secret
 Service are all reached through the `keyring` package, which picks
-the platform backend at runtime. When no backend is available (a
-headless Linux box without Secret Service, a CI runner), the
-keychain is simply unavailable: reads fall back to the environment
-(the .env file), with a warning on stderr, and writes are refused
-with a clear error. Nothing in the harness blocks on the keychain.
+the platform backend at runtime. Plaintext environment secrets
+(the .env file) are NOT a silent fallback: an environment value is
+read only when the user explicitly opts in with
+BELAY_ALLOW_ENV_SECRETS=1, and even then with a warning on stderr.
+Without that opt-in, a secret that exists only in the environment
+is refused (None) with a warning naming the migration command and
+the opt-in, so a stray plaintext credential is never quietly used.
+When no keychain backend is available (a headless Linux box
+without Secret Service, a CI runner), writes are refused with a
+clear error. Nothing in the harness blocks on the keychain.
 
 The service name is the Belay app name, so a credential Belay
 stored shows up under one service in the user's keychain UI.
@@ -21,6 +26,11 @@ import sys
 from .paths import APP_NAME
 
 SERVICE = APP_NAME
+
+# Explicit opt-in for plaintext environment/.env secrets. Only the
+# exact value "1" enables it; anything else (unset included) keeps
+# the gate closed.
+ENV_SECRETS_OPT_IN = "BELAY_ALLOW_ENV_SECRETS"
 
 # Every credential the harness reads from the environment. The
 # migration command moves exactly these, and nothing else, out of
@@ -49,24 +59,53 @@ class KeychainUnavailable(Exception):
     """No usable keychain backend on this machine."""
 
 
-# Keys read from the environment (the .env fallback) during this
-# process. Config prints one summary warning from this set after
-# loading, instead of one line per key per run.
+# Keys read from the environment (the opted-in .env fallback)
+# during this process, and keys refused because they exist only in
+# the environment without the opt-in. Config prints one summary
+# warning from these sets after loading, instead of one line per
+# key per run.
 fallback_keys: set[str] = set()
+blocked_keys: set[str] = set()
+
+
+def env_secrets_allowed() -> bool:
+    """True only when plaintext environment secrets were explicitly
+    opted into with BELAY_ALLOW_ENV_SECRETS=1."""
+    return os.environ.get(ENV_SECRETS_OPT_IN) == "1"
 
 
 def warn_env_fallback() -> None:
     """One summary warning for every secret that came from the
-    environment instead of the keychain this run. Silent when the
-    keychain served everything, or when nothing was read."""
-    if not fallback_keys:
-        return
-    print(
-        "Warning: %d secret(s) read from the environment (.env), not "
-        "the keychain (%s). Run `belay secrets migrate` to move them."
-        % (len(fallback_keys), ", ".join(sorted(fallback_keys))),
-        file=sys.stderr,
-    )
+    environment instead of the keychain this run, and for every
+    secret refused because it exists only in the environment
+    without the opt-in. Silent when the keychain served
+    everything, or when nothing was read."""
+    if fallback_keys:
+        print(
+            "Warning: %d secret(s) read from plaintext environment "
+            "(.env) under %s=1, not the keychain (%s). Run `belay "
+            "secrets migrate` to move them and drop the opt-in."
+            % (
+                len(fallback_keys),
+                ENV_SECRETS_OPT_IN,
+                ", ".join(sorted(fallback_keys)),
+            ),
+            file=sys.stderr,
+        )
+    if blocked_keys:
+        print(
+            "Warning: %d secret(s) exist only in the plaintext "
+            "environment (.env) and were NOT used (%s). Run `belay "
+            "secrets migrate` to move them into the OS keychain, or "
+            "set %s=1 to explicitly opt in to plaintext environment "
+            "secrets."
+            % (
+                len(blocked_keys),
+                ", ".join(sorted(blocked_keys)),
+                ENV_SECRETS_OPT_IN,
+            ),
+            file=sys.stderr,
+        )
 
 
 def _keyring():
@@ -95,31 +134,49 @@ def keychain_available() -> bool:
 
 
 def get_secret(name: str, warn: bool = True) -> str | None:
-    """Read a secret: keychain first, environment as the fallback.
+    """Read a secret: keychain first, environment only on opt-in.
 
-    The fallback is deliberate (the .env file is the pre-keychain
-    home for credentials). A fallback read is recorded in
-    `fallback_keys` so Config can print one summary warning per run
-    (see warn_env_fallback); the `warn` flag is for callers that
-    want the per-read line instead."""
+    The environment (.env) is plaintext, so it is not a silent
+    fallback: its value is returned only when
+    BELAY_ALLOW_ENV_SECRETS=1 is set explicitly. Without the
+    opt-in, a non-empty environment value is refused (None) and
+    recorded in `blocked_keys`; with it, the read is recorded in
+    `fallback_keys`. Either way Config prints one summary warning
+    per run (see warn_env_fallback); the `warn` flag is for
+    callers that want the per-read line instead. An empty
+    environment value is no secret at all and stays silent."""
     kr = _keyring()
     if kr is not None and keychain_available():
         try:
             value = kr.get_password(SERVICE, name)
-        except Exception:  # noqa: BLE001 - a broken backend falls back
+        except Exception:  # noqa: BLE001 - a broken backend falls through
             value = None
         if value is not None:
             return value
     value = os.environ.get(name)
-    if value is not None:
-        fallback_keys.add(name)
+    if not value:
+        return value
+    if not env_secrets_allowed():
+        blocked_keys.add(name)
         if warn:
             print(
-                "Warning: %s read from the environment (.env), not the "
-                "keychain. Run `belay secrets migrate` to move it."
-                % name,
+                "Warning: %s exists only in the plaintext "
+                "environment (.env) and was NOT used. Run `belay "
+                "secrets migrate` to move it into the OS keychain, "
+                "or set %s=1 to explicitly opt in to plaintext "
+                "environment secrets." % (name, ENV_SECRETS_OPT_IN),
                 file=sys.stderr,
             )
+        return None
+    fallback_keys.add(name)
+    if warn:
+        print(
+            "Warning: %s read from plaintext environment (.env) "
+            "under %s=1, not the keychain. Run `belay secrets "
+            "migrate` to move it and drop the opt-in."
+            % (name, ENV_SECRETS_OPT_IN),
+            file=sys.stderr,
+        )
     return value
 
 
@@ -130,7 +187,12 @@ def set_secret(name: str, value: str) -> None:
     if kr is None or not keychain_available():
         raise KeychainUnavailable(
             "No OS keychain is available on this machine; the secret "
-            "was not stored. Keep it in the .env file instead."
+            "was not stored. Enable an OS keychain (macOS Keychain, "
+            "Windows Credential Manager, or a Linux Secret Service) "
+            "and retry, or explicitly opt in to plaintext "
+            "environment secrets with %s=1 (not recommended: the "
+            "credential then sits in a plaintext .env file)."
+            % ENV_SECRETS_OPT_IN
         )
     kr.set_password(SERVICE, name, value)
 
@@ -183,6 +245,13 @@ def migrate_env_file(env_path: str) -> dict:
             kept.append(line)
     with open(env_path, "w", encoding="utf-8") as f:
         f.writelines(kept)
+    # The rewritten file may still hold non-migrated values:
+    # owner-only permissions, best effort (a no-op where the
+    # platform has no POSIX modes).
+    try:
+        os.chmod(env_path, 0o600)
+    except OSError:
+        pass
     return {
         "migrated": migrated,
         "missing": [k for k in SECRET_KEYS if k not in migrated],

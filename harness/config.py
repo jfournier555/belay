@@ -119,6 +119,31 @@ Environment variables:
                              .env live there instead of the working
                              directory. Set automatically when running
                              as a packaged binary.
+    BELAY_PRIVACY_MODE       What is scrubbed from a prompt before it
+                             reaches the model: strict (default;
+                             secrets, emails, phones, and detectable
+                             person/company names become placeholders,
+                             rehydrated in the response), secrets_only
+                             (only secrets), or bypass (nothing
+                             scrubbed; explicit only, and every
+                             bypassed completion is logged). An
+                             unrecognized value is strict with a
+                             warning. See harness/privacy.py for the
+                             honest limits of the scrubbing.
+    BELAY_PRIVACY_MODE_<AGENT>
+                             Per-agent privacy override, e.g.
+                             BELAY_PRIVACY_MODE_RENEWAL_DESK=secrets_only
+                             (agent name uppercased, dashes become
+                             underscores). Wins over BELAY_PRIVACY_MODE
+                             for that agent; an invalid value is
+                             strict for that agent, never a fall-
+                             through to a weaker global mode.
+    BELAY_USAGE_FILE         Path to the token-ledger JSON-lines file
+                             (one record per completion: agent, model,
+                             route, tokens in/out, measured vs
+                             estimated). Default: usage.json with the
+                             other stores. HARNESS_USAGE_FILE is
+                             accepted as an alias.
 
 Book-schema mapping (v0.20.5, schema-agnostic portfolio views):
     Belay defines its own canonical Book model and each deployment
@@ -209,6 +234,26 @@ def _parse_rate(raw: str | None) -> float | None:
     return rate if rate > 0 else None
 
 
+def _privacy_mode_from_env() -> str:
+    """BELAY_PRIVACY_MODE normalized; missing or invalid is strict.
+    The import is local only to keep config importable on its own;
+    privacy.py imports nothing from here."""
+    from harness.privacy import normalize_mode
+
+    return normalize_mode(os.environ.get("BELAY_PRIVACY_MODE"))
+
+
+def _privacy_overrides_from_env() -> dict[str, str]:
+    """BELAY_PRIVACY_MODE_<AGENT> entries, keyed by agent slug and
+    normalized (an invalid override is strict for that agent)."""
+    from harness.privacy import env_agent_overrides, normalize_mode
+
+    return {
+        slug: normalize_mode(value)
+        for slug, value in env_agent_overrides().items()
+    }
+
+
 def _parse_renewal_types(raw: str | None) -> list[str]:
     """Parse HARNESS_BOOK_RENEWAL_TYPES: comma-separated Opportunity
     Type values that count as renewals. Blanks are stripped; an
@@ -268,6 +313,15 @@ class Config:
     health_field: str | None = None
     risk_field: str | None = None
     renewal_type_values: list[str] = field(default_factory=lambda: ["Renewal"])
+    # Privacy switch (harness/privacy.py): strict by default. The
+    # per-agent dict is keyed by agent slug (RENEWAL_DESK) when it
+    # comes from the environment; a programmatic dict may key by
+    # agent name instead. Values are normalized at resolve time, so
+    # an invalid entry is strict, never weaker.
+    privacy_mode: str = "strict"
+    privacy_mode_by_agent: dict[str, str] = field(default_factory=dict)
+    # Token ledger file (harness/usage_logger.py).
+    usage_file: str = "usage.json"
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -363,9 +417,27 @@ class Config:
             renewal_type_values=_parse_renewal_types(
                 os.environ.get("HARNESS_BOOK_RENEWAL_TYPES")
             ),
+            privacy_mode=_privacy_mode_from_env(),
+            privacy_mode_by_agent=_privacy_overrides_from_env(),
+            usage_file=(
+                os.environ.get("BELAY_USAGE_FILE")
+                or os.environ.get("HARNESS_USAGE_FILE")
+                or default_store_path("usage.json")
+            ),
         )
         warn_env_fallback()
         return config
+
+    def privacy_mode_for(self, agent: str | None = None) -> str:
+        """The privacy mode in effect for an agent: its per-agent
+        override when one is set, else the global mode. Both are
+        normalized, so the result is always strict, secrets_only, or
+        bypass, and an invalid value reads as strict."""
+        from harness.privacy import resolve_mode
+
+        return resolve_mode(
+            self.privacy_mode, self.privacy_mode_by_agent, agent
+        )
 
     @property
     def effective_router_model(self) -> str:

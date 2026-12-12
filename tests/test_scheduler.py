@@ -599,7 +599,7 @@ class TestSafetyAndCli(_EnvCase):
         self.assertIn("scheduler", out.getvalue())
 
     def test_version_still_1_9_0(self):
-        self.assertEqual(__version__, "0.20.5")
+        self.assertEqual(__version__, "0.20.6")
 
 
 if __name__ == "__main__":

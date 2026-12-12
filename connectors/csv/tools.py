@@ -565,6 +565,29 @@ def _account_tools(config: Config, prefix: str) -> list[Tool]:
     ]
 
 
+def _summarize_account_list(raw: dict) -> dict:
+    """Summary form for csv_list_accounts that keeps every account.
+
+    The generic summarizer caps lists at five items plus a
+    "[... N more items ...]" placeholder, which portfolio-digest
+    then counted as an unknown account and missed the rest of the
+    book. Account lists are the whole point of this tool, so keep
+    all of them, trimmed to the fields a digest needs."""
+    accounts = []
+    for account in raw.get("accounts", []) or []:
+        if isinstance(account, dict):
+            accounts.append({
+                key: account.get(key)
+                for key in ("name", "health", "renewal_date", "arr",
+                            "owner", "industry", "open_cases")
+                if account.get(key) is not None
+            })
+    out = {"accounts": accounts, "source": raw.get("source", "csv")}
+    if raw.get("gap"):
+        out["gap"] = raw["gap"]
+    return out
+
+
 def csv_tools(config: Config) -> list[Tool]:
     """The CSV tools under their own names, for the registry.
     Read-only: there is no create, update, or delete tool."""
@@ -578,6 +601,7 @@ def csv_tools(config: Config) -> list[Tool]:
             ),
             parameters={"type": "object", "properties": {}},
             handler=lambda: list_accounts(config),
+            summarize=_summarize_account_list,
         ),
     ]
 

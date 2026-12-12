@@ -31,6 +31,7 @@ Usage:
     python -m harness.run sweep [--stub]
     python -m harness.run backup create|list|restore <path>
     python -m harness.run setup [--demo | --wizard | --clear-demo]
+    python -m harness.run tokens [--file <path>]
     python -m harness.run dashboard [--port 8000]
     python -m harness.run launch [--port 8000]
     python -m harness.run mcp
@@ -94,7 +95,8 @@ from harness import (
     __version__,
     get_llm,
 )
-from harness.llm import StubLLM
+from harness.llm import StubLLM, wrap_llm
+from harness.privacy import agent_context
 from harness.scheduler import (
     ScheduleStore,
     SchedulerAlreadyRunning,
@@ -346,18 +348,25 @@ def execute_job(config: Config, job: dict):
     scheduler parse them before calling here, so a bad spec fails
     before the agent runs)."""
     registry = build_registry(config)
-    llm = get_llm(config)
+    # Every completion in this job (router, then agent) passes
+    # through the guard: privacy scrubbing under the configured mode
+    # (per-agent override included) and one token-ledger record per
+    # call. The label starts as "router" and becomes the routed
+    # agent once routing decides.
+    llm = wrap_llm(get_llm(config), config, agent="router")
     router = Router(
         agents=AGENTS,
         # The router uses the LLM when it is a real client (Ollama or
         # a key provider); a stub would return stub text, not a route.
-        llm=llm if not isinstance(llm, StubLLM) else None,
+        llm=llm if not isinstance(llm.inner, StubLLM) else None,
         router_model=config.effective_router_model,
     )
-    route = router.route(job)
+    with agent_context("router"):
+        route = router.route(job)
     if route.error:
         raise ValueError(route.error)
     agent = AGENTS[route.agent]
+    llm.set_agent(route.agent)
     # Memory travels with the job: the memory file for injection, and
     # the opt-out flag. Every agent loads the account's memory from
     # it (bounded by the budget); --no-memory runs cold.
@@ -417,12 +426,13 @@ def execute_job(config: Config, job: dict):
     # rather than failing the job.
     budget_tokens = config.effective_token_budget
     draft = None
-    for _attempt in range(3):
-        budget = TokenBudget(budget_tokens)
-        draft = agent.run(job, registry, llm, budget)
-        if draft.text.strip():
-            break
-        budget_tokens = max(1, budget_tokens // 2)
+    with agent_context(route.agent):
+        for _attempt in range(3):
+            budget = TokenBudget(budget_tokens)
+            draft = agent.run(job, registry, llm, budget)
+            if draft.text.strip():
+                break
+            budget_tokens = max(1, budget_tokens // 2)
     # v0.20.3: an empty draft after all retries is still queued, but
     # LOUD: flagged on the item, warned on the CLI, and logged, so
     # it can never again sit in the queue looking like a draft.
@@ -1170,7 +1180,8 @@ def cmd_update(args: argparse.Namespace) -> int:
     """Check for a newer Belay release and stage it.
 
     `belay update` downloads the latest release asset, verifies its
-    SHA256 against the release's SHA256SUMS when one is present,
+    SHA256 against the release's SHA256SUMS (required; a release
+    without one is refused),
     and stages it next to the running install; the swap happens on
     the next launch, and a failed start rolls back to the backup.
     `belay update --check` only reports whether a newer release
@@ -1217,8 +1228,9 @@ def cmd_update(args: argparse.Namespace) -> int:
         return 1
     if status == "verify-failed":
         print(
-            "Downloaded %s failed its SHA256 check; discarded. "
-            "Nothing was changed." % report.get("version")
+            "Downloaded %s failed its SHA256 check (%s); discarded. "
+            "Nothing was changed."
+            % (report.get("version"), report.get("detail") or "mismatch")
         )
         return 1
     print(
@@ -1241,7 +1253,11 @@ def cmd_ask(args: argparse.Namespace) -> int:
     if args.stub:
         config.stub_mode = True
     registry = build_registry(config)
-    llm = get_llm(config)
+    # Guarded like execute_job: privacy scrubbing plus a ledger
+    # record per completion, squad spokes included. ask() also
+    # wraps, which is a no-op on an already-guarded client; wrapping
+    # here first is what carries the config's mode and ledger file.
+    llm = wrap_llm(get_llm(config), config, agent="ask")
     budget = TokenBudget(config.effective_token_budget)
     job: dict = {"text": args.question}
     if args.account:
@@ -1268,6 +1284,17 @@ def cmd_ask(args: argparse.Namespace) -> int:
     print("Draft job: agent=%s" % result.job.get("agent", "briefer"))
     print("Run it with: belay run --agent %s --account %s"
           % (result.job.get("agent", "briefer"), result.job.get("account", "")))
+    return 0
+
+
+def cmd_tokens(args: argparse.Namespace) -> int:
+    """Print the token-ledger receipt: calls and tokens by agent,
+    model, and route, local vs cloud, measured vs estimated. Counts
+    only; no rates are configured, so nothing monetary is derived."""
+    from harness.usage_logger import format_token_receipt, token_ledger_summary
+
+    path = args.file or Config.from_env().usage_file
+    print(format_token_receipt(token_ledger_summary(path)))
     return 0
 
 
@@ -1397,6 +1424,16 @@ def build_parser() -> argparse.ArgumentParser:
     backup_p.add_argument("action", choices=["create", "list", "restore"], help="create makes a backup, list shows them, restore puts one back.")
     backup_p.add_argument("path", nargs="?", help="Backup path, for restore.")
     backup_p.set_defaults(func=cmd_backup)
+    tokens_p = sub.add_parser(
+        "tokens",
+        help="Print the token-ledger receipt (calls and tokens by agent, model, and route).",
+    )
+    tokens_p.add_argument(
+        "--file",
+        default=None,
+        help="Ledger file to read (default: BELAY_USAGE_FILE or usage.json with the other stores).",
+    )
+    tokens_p.set_defaults(func=cmd_tokens)
     return parser
 
 

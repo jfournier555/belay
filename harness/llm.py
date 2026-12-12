@@ -29,17 +29,48 @@ Two implementations ship in v1:
   end without an LLM. Never mistake stub output for real AI output.
 
 Use get_llm(config) to pick: Ollama first, then a key provider, then stub.
+
+Every production completion passes through GuardedLLM (wrap_llm),
+applied where the client is handed to the work: execute_job for the
+router and the agents, the ask path for Q&A and squad spokes. The
+wrapper scrubs the prompt under the privacy switch (harness/privacy.py:
+strict by default, placeholders rehydrated in the response) and
+records the completion in the token ledger (harness/usage_logger.py:
+measured usage when the provider reports it, the chars/4 estimate
+when it does not). get_llm itself still returns the concrete client,
+so isinstance checks against StubLLM/OpenAICompatibleLLM keep
+working; wrap_llm is idempotent, so wrapping an already-guarded
+client is a no-op.
 """
 
 from __future__ import annotations
 
+import logging
 import os
+import threading
 from typing import Protocol
 from urllib.parse import urlparse
 
 import httpx
 
 from harness.paths import cli_invocation
+from harness.privacy import (
+    BYPASS,
+    ScrubSession,
+    current_agent,
+    log_bypass,
+    normalize_mode,
+    resolve_mode,
+)
+from harness.summarizer import estimate_tokens
+from harness.usage_logger import (
+    CLOUD,
+    LOCAL,
+    STUB,
+    UNKNOWN,
+    UsageLogger,
+    classify_base_url,
+)
 
 from .config import (
     OLLAMA_API_BASE,
@@ -336,6 +367,11 @@ class StubLLM:
     # `belay setup` in the packaged app, `python -m harness.run
     # setup` from source. Computed at import: sys.frozen is set
     # before any module loads in a packaged app.
+    # The stub reports no measured usage; the ledger estimates.
+    last_usage = None
+    model = "stub"
+    base_url = None
+
     STUB_HEADER = (
         "[STUB DRAFT -- no LLM available: Ollama is not reachable at "
         "http://localhost:11434 and no API key is configured. Run "
@@ -423,6 +459,21 @@ class OpenAICompatibleLLM:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
+        # Measured usage from the most recent completion on this
+        # thread: {"tokens_in": int, "tokens_out": int} from the
+        # response's usage.prompt_tokens/completion_tokens, or None
+        # when the provider reported none. Thread-local because
+        # squad spokes share one client across worker threads; each
+        # spoke must read its own call's counts, not a sibling's.
+        self._usage_local = threading.local()
+
+    @property
+    def last_usage(self) -> dict | None:
+        return getattr(self._usage_local, "usage", None)
+
+    @last_usage.setter
+    def last_usage(self, usage: dict | None) -> None:
+        self._usage_local.usage = usage
 
     def complete(
         self,
@@ -447,6 +498,9 @@ class OpenAICompatibleLLM:
             "Authorization": "Bearer " + self.api_key,
             "Content-Type": "application/json",
         }
+        # Reset first: a failed or usage-less call must never report
+        # the previous call's counts as its own.
+        self.last_usage = None
         with http_client(self.timeout, self.base_url) as client:
             resp = client.post(
                 self.base_url + "/chat/completions",
@@ -455,12 +509,227 @@ class OpenAICompatibleLLM:
             )
             resp.raise_for_status()
             data = resp.json()
+        usage = data.get("usage") if isinstance(data, dict) else None
+        if isinstance(usage, dict):
+            tokens_in = usage.get("prompt_tokens")
+            tokens_out = usage.get("completion_tokens")
+            if (
+                isinstance(tokens_in, int)
+                and isinstance(tokens_out, int)
+                and tokens_in >= 0
+                and tokens_out >= 0
+            ):
+                self.last_usage = {
+                    "tokens_in": tokens_in,
+                    "tokens_out": tokens_out,
+                }
         try:
             return data["choices"][0]["message"]["content"].strip()
         except (KeyError, IndexError, TypeError) as exc:
             raise RuntimeError(
                 "Unexpected chat-completions response shape: %r" % (data,)
             ) from exc
+
+
+class GuardedLLM:
+    """Privacy scrubbing plus token-ledger recording around any LLM
+    client. This is the one completion path production work uses:
+    execute_job wraps the router/agent client, the ask path wraps
+    its client (squad spokes included, they share the wrapper).
+
+    complete() resolves the privacy mode for the agent in flight
+    (per-agent override, else the global mode; invalid is strict),
+    scrubs prompt and system as one session, calls the inner client,
+    rehydrates placeholders in the response, and appends one ledger
+    record. Measured usage comes from the inner client's last_usage
+    when the provider reported it; otherwise both counts are the
+    chars/4 estimate and the record is marked estimated. A ledger
+    write failure is logged and swallowed: accounting never breaks a
+    draft. A failed completion is not recorded (its token counts are
+    unknowable); bypass mode is logged before the call either way.
+
+    The agent label is an attribute, not only a contextvar, because
+    squad spokes run in worker threads where contextvars do not
+    propagate. execute_job sets it to "router", then to the routed
+    agent; the ask path sets "ask". The privacy.agent_context
+    contextvar, when set, wins over the attribute.
+    """
+
+    is_guarded = True
+
+    def __init__(
+        self,
+        inner,
+        privacy_mode: str = "strict",
+        privacy_mode_by_agent: dict | None = None,
+        usage_logger: UsageLogger | None = None,
+        usage_file: str | None = None,
+        agent: str = "unknown",
+        draft_id: str = "",
+        log_usage: bool = True,
+    ) -> None:
+        self.inner = inner
+        self.privacy_mode = normalize_mode(privacy_mode)
+        self.privacy_mode_by_agent = dict(privacy_mode_by_agent or {})
+        self.agent = agent or "unknown"
+        # The draft id is minted when the draft is queued, after the
+        # completion, so production records carry "" here and
+        # correlate by agent and timestamp. Callers that already
+        # know an id may set it.
+        self.draft_id = draft_id
+        self.log_usage = log_usage
+        if usage_logger is not None:
+            self.usage_logger = usage_logger
+        elif log_usage:
+            self.usage_logger = UsageLogger(usage_file)
+        else:
+            self.usage_logger = None
+
+    def set_agent(self, agent: str) -> "GuardedLLM":
+        if agent:
+            self.agent = agent
+        return self
+
+    @property
+    def route_class(self) -> str:
+        """local | cloud | stub | unknown for the inner client: the
+        stub is its own class, an Ollama base URL is local, any
+        other endpoint is cloud."""
+        if isinstance(self.inner, StubLLM):
+            return STUB
+        return classify_base_url(getattr(self.inner, "base_url", None))
+
+    def __getattr__(self, name):
+        # Delegate client attributes (base_url, model, timeout, ...)
+        # to the inner client. __getattr__ runs only for attributes
+        # the wrapper itself does not have.
+        inner = self.__dict__.get("inner")
+        if inner is None:
+            raise AttributeError(name)
+        return getattr(inner, name)
+
+    def complete(
+        self,
+        prompt: str,
+        system: str | None = None,
+        model: str | None = None,
+        temperature: float | None = None,
+    ) -> str:
+        agent = current_agent() or self.agent
+        mode = resolve_mode(
+            self.privacy_mode, self.privacy_mode_by_agent, agent
+        )
+        if mode == BYPASS:
+            log_bypass(agent)
+        session = ScrubSession(mode)
+        scrubbed_prompt, scrubbed_system = session.scrub_all(
+            [prompt or "", system or ""]
+        )
+        kwargs: dict = {"system": scrubbed_system or None}
+        if model is not None:
+            kwargs["model"] = model
+        if temperature is not None:
+            kwargs["temperature"] = temperature
+        try:
+            response = self.inner.complete(scrubbed_prompt, **kwargs)
+        except TypeError:
+            if temperature is None:
+                raise
+            # An inner client whose complete() takes no temperature
+            # (older fakes, third-party clients): retry without it,
+            # the same fallback the squad path uses. The failed
+            # attempt is not recorded; only the completed call is.
+            kwargs.pop("temperature", None)
+            response = self.inner.complete(scrubbed_prompt, **kwargs)
+        response = response or ""
+        self._record(agent, mode, scrubbed_prompt, scrubbed_system, response, model)
+        return session.rehydrate(response)
+
+    def _record(
+        self,
+        agent: str,
+        mode: str,
+        scrubbed_prompt: str,
+        scrubbed_system: str,
+        response: str,
+        model: str | None,
+    ) -> None:
+        if not self.log_usage or self.usage_logger is None:
+            return
+        measured = getattr(self.inner, "last_usage", None)
+        if (
+            isinstance(measured, dict)
+            and isinstance(measured.get("tokens_in"), int)
+            and isinstance(measured.get("tokens_out"), int)
+        ):
+            tokens_in = measured["tokens_in"]
+            tokens_out = measured["tokens_out"]
+            estimated = False
+        else:
+            # Estimate what was actually sent (the scrubbed prompt)
+            # and what came back (the raw response, placeholders
+            # included): the ledger counts the call that happened.
+            tokens_in = estimate_tokens(scrubbed_prompt) + estimate_tokens(
+                scrubbed_system
+            )
+            tokens_out = estimate_tokens(response)
+            estimated = True
+        route_class = self.route_class
+        route = {
+            LOCAL: "LOCAL",
+            CLOUD: "CLOUD",
+            STUB: "STUB",
+            UNKNOWN: "UNKNOWN",
+        }[route_class]
+        try:
+            self.usage_logger.log_completion(
+                draft_id=self.draft_id,
+                agent=agent,
+                model=model or getattr(self.inner, "model", None) or "unknown",
+                route=route,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                reason="completion via %s route; privacy %s"
+                % (route_class, mode),
+                estimated=estimated,
+                route_class=route_class,
+                privacy_mode=mode,
+            )
+        except Exception:  # noqa: BLE001 - accounting never breaks a draft
+            logging.getLogger(__name__).warning(
+                "Token ledger write failed for agent %r; draft unaffected.",
+                agent,
+            )
+
+
+def wrap_llm(llm, config: Config | None = None, agent: str | None = None):
+    """Wrap a client in GuardedLLM. Idempotent: an already-guarded
+    client is returned as-is (its agent label updated when `agent`
+    is given), so execute_job and the ask path can both wrap without
+    double-scrubbing or double-recording.
+
+    With a config, the mode, per-agent overrides, and ledger file
+    come from it. Without one (the dashboard ask path, which holds
+    no config at the call site), the mode comes from
+    BELAY_PRIVACY_MODE and the ledger is the default file; per-agent
+    environment overrides still apply at completion time."""
+    if isinstance(llm, GuardedLLM):
+        if agent:
+            llm.set_agent(agent)
+        return llm
+    if config is not None:
+        return GuardedLLM(
+            llm,
+            privacy_mode=config.privacy_mode,
+            privacy_mode_by_agent=config.privacy_mode_by_agent,
+            usage_file=config.usage_file,
+            agent=agent or "unknown",
+        )
+    return GuardedLLM(
+        llm,
+        privacy_mode=normalize_mode(os.environ.get("BELAY_PRIVACY_MODE")),
+        agent=agent or "unknown",
+    )
 
 
 def is_ollama_base_url(base_url: str) -> bool:

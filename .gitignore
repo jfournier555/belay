@@ -21,6 +21,10 @@ escalations.json
 escalations.json.tmp
 mcp-servers.json
 mcp-servers.json.tmp
+usage.json
+sweep.json
+schedules.json
+demo-seed.json
 
 # OS
 .DS_Store

@@ -1,9 +1,16 @@
-# CS agent harness dependencies.
+# CS agent harness dependencies. Mirrors [project] dependencies in
+# pyproject.toml (keep the two in sync); exact tested versions are
+# pinned in requirements.lock, usable as constraints:
+#   pip install -r requirements.txt -c requirements.lock
 #
 # mcp is pinned below v2: FastMCP was renamed to MCPServer in mcp 2.x, and
 # the v1 FastMCP API is the documented, widely-used one. Revisit the pin
 # when the ecosystem settles on v2.
+# Upper bounds keep a future major release from landing unreviewed;
+# raise them deliberately, with the lock file, after testing.
 mcp>=1.0,<2
-httpx>=0.27
-fastapi>=0.110
-python-dotenv>=1.0
+httpx>=0.27,<1
+fastapi>=0.110,<1
+python-dotenv>=1.0,<2
+keyring>=25,<26
+scrapling[fetchers]>=0.5.1,<0.6
