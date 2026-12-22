@@ -1,6 +1,6 @@
 # Belay
 
-**A sales co-pilot.** Current version: **v0.20.6**, 28 agents, 10 connectors, 1474 tests, all passing.
+**A sales co-pilot.** Current version: **v0.20.7**, 28 agents, 10 connectors, 1519 tests, all passing.
 
 ![Belay: A sales co-pilot. You pilot, Belay drafts with sources, nothing leaves without approval. Red rock mountains at golden hour.](assets/belay-banner.jpg)
 
@@ -690,7 +690,7 @@ in-process connector tools.
 
 ## What is real vs scaffolded
 
-**Real, tested (1,474 unit tests, all passing):**
+**Real, tested (1,519 unit tests, all passing):**
 - Router (explicit, keyword, small-model LLM, default), tool registry
   (summary-first), approval queue (file-backed, persists), token budget,
   stub LLM, OpenAI-compatible LLM client (tested with a mocked transport).
