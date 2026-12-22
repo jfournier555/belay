@@ -363,13 +363,15 @@ def handoff_to_draft(
 
     agent = route.agent if route and route.agent else None
     reason = ""
-    if agent and route.confidence == "low" and signals:
-        # Keyword routing tied or missed and no model broke the
-        # tie: the signal category names the agent instead of
-        # defaulting to the briefer.
+    if agent and route.confidence != "high" and signals:
+        # Implicit work: the signal category names the agent. A
+        # medium keyword route is one stray keyword ("champion"
+        # scoring for advocate-finder on a departure statement);
+        # the signal is the stronger evidence. An explicit agent
+        # in the job (high confidence) still wins.
         hint = dict(_SIGNAL_AGENTS)
         for category in signals:
-            if category in hint:
+            if category in hint and hint[category] != agent:
                 agent = hint[category]
                 reason = (
                     "Implicit %s signal; routed to %s."

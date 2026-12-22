@@ -148,6 +148,9 @@ class TestImplicitAskQueues(unittest.TestCase):
         self.assertEqual(pending[0].id, result.queued_item_id)
         self.assertEqual(pending[0].status, "pending")
         self.assertIn("renewal", pending[0].job["implicit_signals"])
+        # Champion departure outranks the renewal window, and the
+        # signal beats a stray keyword match elsewhere.
+        self.assertEqual(pending[0].agent, "champion-change")
 
     def test_implicit_without_account_queues_nothing(self):
         kind, result = ask(
