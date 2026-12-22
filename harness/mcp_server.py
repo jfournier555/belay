@@ -92,7 +92,7 @@ def _queue(config: Config) -> ApprovalQueue:
 
 
 def list_agents() -> dict:
-    """The twenty-two agents, one line each."""
+    """The twenty-eight agents, one line each."""
     return {
         "agents": [
             {
@@ -244,7 +244,7 @@ def reject_draft(
 
 @mcp.tool()
 def belay_list_agents() -> dict:
-    """List Belay's twenty-two agents with a one-line description each.
+    """List Belay's twenty-eight agents with a one-line description each.
     Call this first to see what an agent run can do."""
     return list_agents()
 
