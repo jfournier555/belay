@@ -557,6 +557,29 @@ token panel. The ledger reports calls and tokens only.
   the download matches the release listing, not publisher identity.
 - Gathered connector context is fenced as untrusted data in agent
   prompts, and dashboard rendering escapes connector data.
+- The eleven things AI-coded apps are accused of skipping, and where
+  each one lives here (pinned by `tests/test_hardening_checklist.py`):
+  rate limiting (per-connector and per-LLM-endpoint token buckets,
+  `BELAY_CONNECTOR_RATE_PER_MIN` / `BELAY_LLM_RATE_PER_MIN`, plus
+  backoff-and-retry on a provider 429); caching (TTL cache on gathered
+  read-tool context, `BELAY_GATHER_CACHE_TTL_SECONDS`, invalidated on
+  approval and writeback; write tools are never cached); error
+  handling (a failing connector degrades to a recorded failure, the
+  gather continues); input validation (change specs and dashboard
+  inputs are parsed and rejected server-side before anything runs);
+  secrets management (OS keychain first, environment secrets refused
+  without `BELAY_ALLOW_ENV_SECRETS=1`, `.env` written `0600`); session
+  management (per-launch dashboard token, foreign Host/Origin
+  rejected before the token check); race conditions (atomic
+  tmp-plus-rename store saves, scheduler flock); least privilege
+  (Gmail and Calendar readonly OAuth scopes, write tools flagged and
+  unreachable from gathering); authentication vs authorization (the
+  dashboard token authenticates the local UI, approval authorizes a
+  write, and MCP approve/reject can require their own token);
+  server-side validation (the write executor refuses any tool not
+  flagged as a write tool, whatever a draft claims); broken access
+  control (only an approved draft's write plan executes, exactly once
+  per op).
 
 ## Dashboard
 
