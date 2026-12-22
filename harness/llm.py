@@ -63,6 +63,7 @@ from harness.privacy import (
     resolve_mode,
 )
 from harness.summarizer import estimate_tokens
+from harness.throttle import RateLimiter, call_with_backoff, llm_limiter
 from harness.usage_logger import (
     CLOUD,
     LOCAL,
@@ -111,6 +112,21 @@ REACHABILITY_TIMEOUT = 2.0
 # providers keep the 60s default: a hung API call should fail fast,
 # not hang the run.
 OLLAMA_TIMEOUT = 600.0
+
+# v0.20.7: one process-wide limiter for real LLM endpoints, keyed
+# by base URL, so a scheduler loop or a squad fan-out cannot burn
+# provider quota faster than BELAY_LLM_RATE_PER_MIN (default
+# 60/min, burst one minute). The stub is exempt: it calls nothing.
+# A provider 429 additionally retries with exponential backoff
+# (throttle.call_with_backoff) before the failure surfaces.
+_LLM_LIMITER: RateLimiter | None = None
+
+
+def _shared_llm_limiter() -> RateLimiter:
+    global _LLM_LIMITER
+    if _LLM_LIMITER is None:
+        _LLM_LIMITER = llm_limiter()
+    return _LLM_LIMITER
 
 
 def _env_proxy() -> str | None:
@@ -567,7 +583,9 @@ class GuardedLLM:
         agent: str = "unknown",
         draft_id: str = "",
         log_usage: bool = True,
+        limiter: RateLimiter | None = None,
     ) -> None:
+        self.limiter = limiter
         self.inner = inner
         self.privacy_mode = normalize_mode(privacy_mode)
         self.privacy_mode_by_agent = dict(privacy_mode_by_agent or {})
@@ -630,17 +648,31 @@ class GuardedLLM:
             kwargs["model"] = model
         if temperature is not None:
             kwargs["temperature"] = temperature
-        try:
-            response = self.inner.complete(scrubbed_prompt, **kwargs)
-        except TypeError:
-            if temperature is None:
-                raise
-            # An inner client whose complete() takes no temperature
-            # (older fakes, third-party clients): retry without it,
-            # the same fallback the squad path uses. The failed
-            # attempt is not recorded; only the completed call is.
-            kwargs.pop("temperature", None)
-            response = self.inner.complete(scrubbed_prompt, **kwargs)
+        # Rate limit real endpoints only; the stub calls nothing.
+        # The wait is bounded (30s) and then raises, which the ask
+        # and agent paths already degrade on.
+        if self.route_class != STUB:
+            limiter = self.limiter or _shared_llm_limiter()
+            key = str(getattr(self.inner, "base_url", None) or "llm")
+            limiter.acquire(key, max_wait_seconds=30.0)
+
+        def _call() -> str:
+            try:
+                return self.inner.complete(scrubbed_prompt, **kwargs)
+            except TypeError:
+                if temperature is None:
+                    raise
+                # An inner client whose complete() takes no
+                # temperature (older fakes, third-party clients):
+                # retry without it, the same fallback the squad
+                # path uses. The failed attempt is not recorded;
+                # only the completed call is.
+                kwargs.pop("temperature", None)
+                return self.inner.complete(scrubbed_prompt, **kwargs)
+
+        # A provider 429 backs off and retries (0.5s, 1s) instead
+        # of failing the draft on the first throttle response.
+        response = call_with_backoff(_call)
         response = response or ""
         self._record(agent, mode, scrubbed_prompt, scrubbed_system, response, model)
         return session.rehydrate(response)

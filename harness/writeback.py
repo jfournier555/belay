@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 
 from .approvals import ApprovalItem, ApprovalQueue
 from .registry import ToolRegistry
+from .throttle import invalidate_gather_caches
 
 # Salesforce field names as the updater writes them, to the keys the
 # read tools return. The stub records (and the summary-first live
@@ -389,4 +390,7 @@ def execute_writes(
     item.execution = recorded
     item.executed_at = _now_iso()
     queue.record_execution(item.id, recorded, item.executed_at)
+    # Records just changed in the connected system; cached
+    # gathered context describing them is stale by definition.
+    invalidate_gather_caches()
     return results

@@ -18,6 +18,8 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
+from .throttle import invalidate_gather_caches
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -225,6 +227,10 @@ class ApprovalQueue:
         self._remember(item, status)
         if status == "approved":
             self._escalation_outcome(item)
+            # A human decision changes what the next gather should
+            # see (memory, writeback, the record itself): drop the
+            # gathered-context cache so nothing stale survives it.
+            invalidate_gather_caches()
         return item
 
     def record_execution(

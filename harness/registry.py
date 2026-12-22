@@ -26,6 +26,13 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .summarizer import summarize_tool_result
+from .throttle import (
+    RateLimiter,
+    TTLCache,
+    connector_limiter,
+    gather_cache,
+    register_cache,
+)
 
 
 @dataclass
@@ -70,9 +77,21 @@ class ToolRegistry:
     so the demo is unchanged.
     """
 
-    def __init__(self, crm: str = "salesforce") -> None:
+    def __init__(
+        self,
+        crm: str = "salesforce",
+        limiter: RateLimiter | None = None,
+        cache: TTLCache | None = None,
+    ) -> None:
         self._tools: dict[str, Tool] = {}
         self.crm = crm
+        # v0.20.7 hardening: every tool call passes the
+        # per-connector rate limiter, and read-tool results are
+        # cached for the gather TTL. Both default from the
+        # environment (harness/throttle.py); tests inject fakes.
+        self.limiter = limiter if limiter is not None else connector_limiter()
+        self.cache = cache if cache is not None else gather_cache()
+        register_cache(self.cache)
 
     def register(self, tool: Tool) -> None:
         """Register a tool. Re-registering the same name replaces it."""
@@ -97,5 +116,36 @@ class ToolRegistry:
         ]
 
     def call(self, name: str, **kwargs) -> dict:
-        """Call a tool by name and return its summary form."""
-        return self.get(name).run(**kwargs)
+        """Call a tool by name and return its summary form.
+
+        Read tools: a fresh cache hit returns without touching the
+        connector (or its rate budget); a miss takes a rate-limit
+        token for the connector, calls, and caches the summary.
+        Write tools are never cached and always take a token: a
+        write must reach the system, and a loop of writes is
+        exactly what the limiter exists to slow down. Cache
+        invalidation happens on approval/writeback
+        (throttle.invalidate_gather_caches) and on TTL expiry.
+        """
+        tool = self.get(name)
+        connector = name.split("_", 1)[0] if "_" in name else name
+        cache_key = None
+        if not tool.write:
+            try:
+                cache_key = (name, tuple(sorted(kwargs.items())))
+                hash(cache_key)
+            except TypeError:
+                cache_key = None  # unhashable args: never cached
+            if cache_key is not None:
+                hit = self.cache.get(cache_key)
+                if hit is not None:
+                    return hit
+        self.limiter.acquire(connector)
+        result = tool.run(**kwargs)
+        if cache_key is not None:
+            self.cache.put(cache_key, result)
+        return result
+
+    def invalidate_cache(self) -> int:
+        """Drop this registry's cached gathered context."""
+        return self.cache.invalidate()
