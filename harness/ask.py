@@ -3,10 +3,25 @@
 A question is answered from the connectors with source links; a work request
 is routed to the right agent as a draft job. Intent is keyword-based, no LLM
 call: the question/work split is cheap on purpose.
+
+v0.20.7: implicit work signals classify as work too. "Cascade renews
+in 30 days and their champion just left" carries no draft/write verb,
+but it is a statement of account trouble, and the useful response is
+a draft in the approval queue, not a Q&A answer. Renewal windows,
+champion departure, silence, and risk signals are matched by pattern;
+a question opening or a trailing "?" still wins, so asking about a
+signal stays a question. Implicit work resolves its account against
+known accounts (memory and the queue) before the "for <Name>" rule,
+routes with the router's LLM tie-breaker wired in, and when the job
+names an approvals file the draft is run and queued as pending.
+Nothing implicit ever sends: the queue is the landing spot, a human
+decides from there.
 """
 
-from dataclasses import dataclass
-from .llm import wrap_llm
+import re
+from dataclasses import dataclass, field
+
+from .llm import GuardedLLM, StubLLM, wrap_llm
 from .privacy import agent_context
 from .squad import run_squad
 from .summarizer import TokenBudget, estimate_tokens
@@ -16,26 +31,102 @@ from .router import Router
 QUESTION_WORDS = ("what", "when", "where", "who", "why", "how", "is", "are", "can", "does", "did", "show", "tell", "list", "explain")
 WORK_WORDS = ("draft", "write", "prepare", "build", "create", "send", "update", "schedule", "plan", "review", "brief", "report")
 
-def classify_intent(text: str) -> str:
-    cleaned = text.strip().lower()
+# Implicit work signals, by category. Each pattern is a statement of
+# account trouble a post-sale owner would act on without being told
+# to draft anything. The category also hints the agent when keyword
+# routing ties and no router model is available.
+IMPLICIT_SIGNALS: dict[str, tuple[str, ...]] = {
+    "renewal": (
+        r"\brenew(?:s|al|ing)?\b[^.?!]{0,40}\b(?:in|within)\s+\d+\s+(?:days?|weeks?|months?)\b",
+        r"\brenewal\b[^.?!]{0,30}\b(?:coming|due|approaching|soon|next month|next quarter)\b",
+        r"\bcontract\b[^.?!]{0,30}\b(?:ends|expires|expiring|up)\b[^.?!]{0,30}\b(?:in|within|soon|next)\b",
+        r"\b\d+\s+days?\s+(?:to|until|before)\s+(?:the\s+)?renewal\b",
+    ),
+    "champion": (
+        r"\bchampion\b[^.?!]{0,30}\b(?:left|departed|quit|gone|resigned|moved on|no longer)\b",
+        r"\b(?:lost|losing)\b[^.?!]{0,20}\bchampion\b",
+        r"\bchampion departure\b",
+        r"\bchampion\b[^.?!]{0,20}\bchange[ds]?\b",
+    ),
+    "silence": (
+        r"\bgone\s+(?:dark|quiet|silent)\b",
+        r"\bradio silence\b",
+        r"\bno\s+(?:response|reply|word)\b[^.?!]{0,30}\b(?:in|for)\s+\d+\s+(?:days?|weeks?)\b",
+        r"\bhasn'?t\s+(?:responded|replied|answered)\b",
+        r"\bnot\s+(?:responding|replying|answering)\b",
+        r"\bghosting\s+(?:us|me)\b",
+        r"\bsilent\s+for\s+\d+\s+(?:days?|weeks?)\b",
+    ),
+    "risk": (
+        r"\bat\s+risk\b",
+        r"\bchurn\s+risk\b",
+        r"\bhealth\b[^.?!]{0,30}\b(?:dropped|declining|down|red|slipping)\b",
+        r"\busage\b[^.?!]{0,30}\b(?:dropped|declining|down|falling|collapsed)\b",
+        r"\bescalat(?:ion|ed|ing)\b",
+        r"\bunhappy\b",
+        r"\bbudget\s+(?:cut|cuts|freeze|frozen)\b",
+        r"\blayoffs?\b",
+        r"\bgoing\s+red\b",
+    ),
+}
+
+# Signal category -> agent, in priority order, used only when the
+# router cannot decide on keywords and has no model to break the tie.
+_SIGNAL_AGENTS = (
+    ("champion", "champion-change"),
+    ("renewal", "renewal-desk"),
+    ("risk", "risk-watcher"),
+    ("silence", "risk-watcher"),
+)
+
+
+def implicit_signals(text: str) -> list[str]:
+    """The implicit-work categories present in `text`, in the
+    priority order above. Empty when the text carries no signal."""
+    cleaned = " ".join(str(text or "").strip().lower().split())
+    found = []
+    for category, _agent in _SIGNAL_AGENTS:
+        if any(re.search(p, cleaned) for p in IMPLICIT_SIGNALS[category]):
+            if category not in found:
+                found.append(category)
+    return found
+
+
+def classify_intent_detail(text: str) -> tuple[str, str, list[str]]:
+    """(intent, confidence, implicit signal categories).
+
+    Explicit work verbs are high confidence. Implicit signals are
+    medium with two or more categories, low with one: a single
+    signal is enough to queue a draft for a human to judge, never
+    enough to act beyond the queue. Questions are high.
+    """
+    cleaned = str(text or "").strip().lower()
     if not cleaned:
-        return "question"
+        return ("question", "high", [])
 
     first_word = cleaned.split()[0] if cleaned.split() else ""
 
     if first_word in WORK_WORDS or "draft a" in cleaned or "prepare a" in cleaned or "write a" in cleaned:
-        return "work"
+        return ("work", "high", implicit_signals(text))
 
     # Work verbs anywhere in the text beat a question-word opening:
     # "Can you update the client?" is work, not a question.
-    has_work_verb = any(w in cleaned for w in WORK_WORDS)
-    if has_work_verb:
-        return "work"
+    if any(w in cleaned for w in WORK_WORDS):
+        return ("work", "high", implicit_signals(text))
 
+    # A real question about a signal stays a question.
     if first_word in QUESTION_WORDS or cleaned.endswith("?"):
-        return "question"
+        return ("question", "high", implicit_signals(text))
 
-    return "question"
+    signals = implicit_signals(text)
+    if signals:
+        return ("work", "medium" if len(signals) >= 2 else "low", signals)
+
+    return ("question", "high", [])
+
+
+def classify_intent(text: str) -> str:
+    return classify_intent_detail(text)[0]
 
 @dataclass
 class AskAnswer:
@@ -49,11 +140,84 @@ class AskAnswer:
 class Handoff:
     job: dict
     reason: str
+    confidence: str = "high"
+    signals: list[str] = field(default_factory=list)
+    queued_item_id: str | None = None
+
+def _router_for(llm) -> Router:
+    """The router with its LLM tie-breaker wired in, when a real
+    model is available. The stub returns stub text, not a route,
+    so it never breaks ties (same rule as execute_job)."""
+    inner = llm.inner if isinstance(llm, GuardedLLM) else llm
+    if llm is None or isinstance(inner, StubLLM):
+        return Router()
+    return Router(llm=llm)
+
 
 def _suggested_agent(job_data: dict) -> str | None:
     router = Router()
     route_result = router.route(job_data)
     return route_result.agent if route_result and route_result.agent else None
+
+
+def _known_accounts(job: dict) -> set[str]:
+    """Accounts the harness has seen: memory records and queued
+    drafts. Read failures mean no known accounts, never an error:
+    resolution falls back to the "for <Name>" rule."""
+    known: set[str] = set()
+    memory_file = job.get("memory_file")
+    if memory_file:
+        try:
+            from .memory import AccountMemory
+
+            known.update(
+                name for name, _count in AccountMemory(memory_file).accounts()
+            )
+        except Exception:
+            pass
+    approvals_file = job.get("approvals_file")
+    if approvals_file:
+        try:
+            from .approvals import ApprovalQueue
+
+            for item in ApprovalQueue(approvals_file).list_all():
+                name = _extract_account(item.job)
+                if name and name != str(item.job.get("text", "")):
+                    known.add(name)
+        except Exception:
+            pass
+    return known
+
+
+def resolve_ask_account(text: str, job: dict) -> tuple[str, bool]:
+    """(account, ambiguous) for an ask job.
+
+    Order: an explicit job account, then a known account named in
+    the text (longest match wins; a tie between unrelated names is
+    ambiguous and resolves to nothing rather than guessing), then
+    the "for <Name>" rule. A pronoun-only prompt ("their champion
+    just left") with no known account resolves to "" so the caller
+    can ask instead of drafting for the wrong account.
+    """
+    explicit = str(job.get("account", "") or "").strip()
+    if explicit:
+        return explicit, False
+    known = _known_accounts(job)
+    matches = [
+        name
+        for name in known
+        if name and re.search(r"\b" + re.escape(name) + r"\b", text, re.IGNORECASE)
+    ]
+    if matches:
+        longest = max(len(name) for name in matches)
+        winners = sorted(name for name in matches if len(name) == longest)
+        if len(winners) == 1:
+            return winners[0], False
+        return "", True
+    candidate = _extract_account({"text": text})
+    if candidate and candidate != text.strip():
+        return candidate, False
+    return "", False
 
 
 def _build_question_prompt(question: str, registry, budget: TokenBudget, job: dict | None = None) -> tuple[str, str, list[str], list[dict], dict]:
@@ -65,7 +229,13 @@ def _build_question_prompt(question: str, registry, budget: TokenBudget, job: di
     if "text" not in job_data:
         job_data["text"] = question
 
-    account = _extract_account(job_data)
+    account, _ambiguous = resolve_ask_account(question, job_data)
+    if not account:
+        # Legacy fallback: the raw-text extraction the ask path
+        # always used, so a question naming a new account in free
+        # text still gathers. Ambiguous known-account matches keep
+        # gathering nothing rather than the wrong account.
+        account = "" if _ambiguous else _extract_account(job_data)
 
     potential_calls = [
         ("salesforce_get_account", {"account": account}),
@@ -166,40 +336,132 @@ def answer_question(question: str, registry, llm, budget: TokenBudget, job: dict
         confidence="medium"
     )
 
-def handoff_to_draft(question: str, answer: AskAnswer, job: dict | None = None) -> Handoff:
+def handoff_to_draft(
+    question: str,
+    answer: AskAnswer,
+    job: dict | None = None,
+    llm=None,
+    confidence: str = "high",
+    signals: list[str] | None = None,
+) -> Handoff:
     base_job = dict(job or {})
     base_job["text"] = question
-    
-    router = Router()
-    route = router.route(base_job)
-    
-    account_val = base_job.get("account", "")
-    if not account_val and answer:
+    signals = list(signals or [])
+
+    account_val, ambiguous = resolve_ask_account(question, base_job)
+    if not account_val and not signals and not ambiguous:
+        # Explicit work keeps the legacy extraction ("draft a plan
+        # for Acme" and friends). Implicit work with no resolvable
+        # account stays unresolved: drafting for a guessed account
+        # is worse than asking.
         account_val = _extract_account(base_job)
 
-    if route and route.agent:
-        agent = route.agent
-        job_dict = {
-            "text": question,
-            "account": account_val,
-            "agent": agent,
-            "ask_context": answer.text
-        }
-        return Handoff(job=job_dict, reason="Routed to %s: %s" % (agent, route.reason))
-    else:
-        job_dict = {
-            "text": question,
-            "account": account_val,
-            "agent": "briefer",
-            "ask_context": answer.text
-        }
-        return Handoff(job=job_dict, reason="No agent matched; draft as a briefer job.")
+    route_job = dict(base_job)
+    if account_val:
+        route_job["account"] = account_val
+    route = _router_for(llm).route(route_job)
+
+    agent = route.agent if route and route.agent else None
+    reason = ""
+    if agent and route.confidence == "low" and signals:
+        # Keyword routing tied or missed and no model broke the
+        # tie: the signal category names the agent instead of
+        # defaulting to the briefer.
+        hint = dict(_SIGNAL_AGENTS)
+        for category in signals:
+            if category in hint:
+                agent = hint[category]
+                reason = (
+                    "Implicit %s signal; routed to %s."
+                    % (", ".join(signals), agent)
+                )
+                break
+    if not agent:
+        agent = "briefer"
+        reason = "No agent matched; draft as a briefer job."
+    elif not reason:
+        reason = "Routed to %s: %s" % (agent, route.reason)
+        if signals:
+            reason = "Implicit %s signal. %s" % (", ".join(signals), reason)
+
+    job_dict = {
+        "text": question,
+        "account": account_val,
+        "agent": agent,
+        "ask_context": answer.text if answer else "",
+    }
+    # Carry the stores the agent run needs (memory, queue) through
+    # to the queued job, the same way execute_job defaults them.
+    for key in ("memory_file", "approvals_file", "escalations_file"):
+        if base_job.get(key):
+            job_dict[key] = base_job[key]
+    if signals:
+        job_dict["implicit_signals"] = signals
+        job_dict["intent_confidence"] = confidence
+    if ambiguous:
+        job_dict["needs_account"] = True
+        reason += " Two known accounts match; name one account."
+    elif signals and not account_val:
+        job_dict["needs_account"] = True
+        reason += " No account resolved; name the account to draft."
+    return Handoff(
+        job=job_dict, reason=reason, confidence=confidence, signals=signals
+    )
+
+
+def _queue_implicit_draft(
+    handoff: Handoff, registry, llm, budget: TokenBudget
+) -> Handoff:
+    """Run the routed agent for implicit work and land the draft in
+    the approval queue as pending. Never sends, never executes a
+    write: the queue is the whole landing spot. Any failure leaves
+    the handoff unqueued with the reason saying so; the ask path
+    degrades, it does not crash."""
+    approvals_file = handoff.job.get("approvals_file")
+    if not approvals_file or handoff.job.get("needs_account"):
+        return handoff
+    try:
+        from .agents import AGENTS
+        from .approvals import ApprovalQueue
+
+        agent = AGENTS[handoff.job["agent"]]
+        job = dict(handoff.job)
+        with agent_context(agent.name):
+            draft = agent.run(job, registry, llm, budget)
+        item = ApprovalQueue(approvals_file).submit(
+            agent=agent.name,
+            job=job,
+            draft=draft.text,
+            sources=draft.sources,
+            links=draft.links,
+            proof=draft.proof,
+            writes=draft.writes,
+            empty=not draft.text.strip(),
+        )
+        handoff.queued_item_id = item.id
+        handoff.reason += (
+            " Draft queued for approval (%s); nothing sent." % item.id
+        )
+    except Exception as exc:  # noqa: BLE001 - degrade, never crash ask
+        handoff.reason += " Draft not queued: %s" % exc
+    return handoff
+
 
 def ask(text: str, registry, llm, budget: TokenBudget, job: dict | None = None, squad: bool = False) -> tuple[str, AskAnswer | Handoff]:
-    intent = classify_intent(text)
+    intent, confidence, signals = classify_intent_detail(text)
     if intent == "work":
+        llm = wrap_llm(llm, agent="ask")
         empty_answer = AskAnswer(text="", sources=[], links=[])
-        return ("work", handoff_to_draft(text, empty_answer, job))
+        handoff = handoff_to_draft(
+            text, empty_answer, job, llm=llm,
+            confidence=confidence, signals=signals,
+        )
+        if signals:
+            # Implicit work lands in the approval queue when the
+            # caller named one (dashboard and CLI both do). Explicit
+            # work keeps the shown-not-queued handoff it always had.
+            handoff = _queue_implicit_draft(handoff, registry, llm, budget)
+        return ("work", handoff)
     else:
         answer = answer_question(text, registry, llm, budget, job, squad=squad)
         return ("question", answer)

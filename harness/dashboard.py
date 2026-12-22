@@ -1924,7 +1924,12 @@ def create_app(
             raise HTTPException(status_code=400, detail="Ask needs a question")
         squad = bool(body.get("squad", False))
         account = str(body.get("account", "") or "").strip()
-        job: dict = {"text": text, "memory_file": cfg.memory_file}
+        job: dict = {
+            "text": text,
+            "memory_file": cfg.memory_file,
+            # Implicit work signals queue a pending draft (v0.20.7).
+            "approvals_file": cfg.approvals_file,
+        }
         if account:
             job["account"] = account
         kind, result = ask(
@@ -1952,6 +1957,9 @@ def create_app(
                 "kind": "work",
                 "reason": result.reason,
                 "job": result.job,
+                "confidence": getattr(result, "confidence", "high"),
+                "signals": getattr(result, "signals", []),
+                "queued_item_id": getattr(result, "queued_item_id", None),
             }
         )
 

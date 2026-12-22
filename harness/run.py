@@ -1265,6 +1265,9 @@ def cmd_ask(args: argparse.Namespace) -> int:
     # Memory travels with the job, same file the agents use: without
     # it the Q&A path reads nothing (v0.20.4).
     job.setdefault("memory_file", config.memory_file)
+    # Implicit work signals queue a draft for approval (v0.20.7);
+    # the queue path travels with the job so ask can land it there.
+    job.setdefault("approvals_file", config.approvals_file)
     kind, result = ask(args.question, registry, llm, budget, job, squad=getattr(args, "squad", False))
     if kind == "question":
         print(result.text)
@@ -1281,6 +1284,9 @@ def cmd_ask(args: argparse.Namespace) -> int:
             )
         return 0
     print("Work request: %s" % result.reason)
+    if getattr(result, "queued_item_id", None):
+        print("Queued: %s (pending approval; nothing sent)" % result.queued_item_id)
+        return 0
     print("Draft job: agent=%s" % result.job.get("agent", "briefer"))
     print("Run it with: belay run --agent %s --account %s"
           % (result.job.get("agent", "briefer"), result.job.get("account", "")))
