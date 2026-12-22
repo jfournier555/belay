@@ -34,7 +34,7 @@ import time
 from dataclasses import dataclass, field
 
 from .agents.core import Draft, ProofItem, check_proof
-from .llm import OLLAMA_TIMEOUT, ollama_models
+from .llm import OLLAMA_API_BASE, OLLAMA_TIMEOUT, is_ollama_base_url, ollama_models
 from .paths import default_store_path
 from .summarizer import estimate_tokens
 
@@ -333,6 +333,21 @@ def _log_squad_run(record: dict, log_path: str | None) -> None:
         pass
 
 
+def _api_base_for(llm) -> str:
+    """The Ollama API base the squad should ask for pulled models.
+
+    Derived from the configured client's base URL (unwrapping the
+    privacy guard), so a remote Ollama host set through
+    HARNESS_LLM_BASE_URL is the server whose models get listed.
+    Anything else (stub, hosted provider, no base URL) keeps the
+    localhost default."""
+    inner = getattr(llm, "inner", llm)
+    base = str(getattr(inner, "base_url", "") or "").rstrip("/")
+    if base and is_ollama_base_url(base):
+        return base[: -len("/v1")] if base.endswith("/v1") else base
+    return OLLAMA_API_BASE
+
+
 def run_squad(
     prompt: str,
     system_prompt: str,
@@ -356,7 +371,7 @@ def run_squad(
     back empty) otherwise; the caller falls back on empty text too.
     """
     start = time.monotonic()
-    pulled = list(models) if models is not None else ollama_models()
+    pulled = list(models) if models is not None else ollama_models(_api_base_for(llm))
     if not pulled:
         return None
     selected = select_squad_models(pulled)

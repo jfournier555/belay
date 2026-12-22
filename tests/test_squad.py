@@ -399,5 +399,30 @@ class TestSquadCliFlag(unittest.TestCase):
         self.assertFalse(args.squad)
 
 
+class TestSquadRemoteOllamaHost(unittest.TestCase):
+    def test_model_lookup_uses_configured_remote_host(self):
+        # A remote Ollama host (HARNESS_LLM_BASE_URL) must be the
+        # server asked for pulled models; the localhost default
+        # silently disabled squad mode for remote setups.
+        llm = FakeSquadLLM({
+            "llama3.1:8b": ["Acme renews in June 2027."],
+            "qwen3.5:9b": ["Acme renews in June 2027."],
+            "gemma3:12b": ["Acme renews in June 2027."],
+        })
+        llm.base_url = "http://192.168.1.5:11434/v1"
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch(
+                "harness.squad.ollama_models",
+                return_value=["llama3.1:8b", "qwen3.5:9b", "gemma3:12b"],
+            ) as lookup:
+                result = run_squad(
+                    "prompt", "system", llm,
+                    log_path=os.path.join(tmp, "squad_runs.jsonl"),
+                )
+        lookup.assert_called_once_with("http://192.168.1.5:11434")
+        self.assertIsNotNone(result)
+        self.assertGreaterEqual(result.consensus_sentences, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
