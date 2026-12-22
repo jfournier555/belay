@@ -109,6 +109,38 @@ class TestMajorityVote(unittest.TestCase):
         self.assertEqual(text, "")
         self.assertEqual(kept, 0)
 
+    def test_paraphrased_facts_reach_consensus(self):
+        # v0.20.7: the live failure mode. Three models, same facts,
+        # different words. Exact-sentence matching scored zero here.
+        answers = [
+            "Acme renews in June 2027. The health score is 85 and falling.",
+            "The Acme renewal lands in June 2027. Health sits at 85, down lately.",
+            "Acme's contract renews June 2027. Their champion left in March.",
+        ]
+        text, kept, total = majority_vote(answers)
+        self.assertGreaterEqual(kept, 1)
+        self.assertIn("June 2027", text)
+
+    def test_disagreeing_numbers_never_merge(self):
+        answers = [
+            "The health score is 85.",
+            "The health score is 40.",
+            "The health score is 85.",
+        ]
+        text, kept, total = majority_vote(answers)
+        self.assertEqual(text, "The health score is 85.")
+        self.assertEqual(kept, 1)
+        self.assertEqual(total, 2)
+
+    def test_single_shared_word_never_merges(self):
+        answers = [
+            "Acme expanded seats.",
+            "Acme cut budget.",
+            "Globex expanded seats.",
+        ]
+        text, kept, total = majority_vote(answers)
+        self.assertEqual(kept, 0)
+
 
 class TestSelectSquadModels(unittest.TestCase):
     def test_prefers_family_diversity(self):

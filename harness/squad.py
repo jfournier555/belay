@@ -99,29 +99,111 @@ def _normalize_sentence(sentence: str) -> str:
     return " ".join(cleaned.split())
 
 
+# Words that carry no fact. Dropped before overlap is measured, so
+# "The health score is 85" and "Health score: 85" agree on facts.
+_STOPWORDS = frozenset(
+    "the a an is are was were be been being in on at of for to and or "
+    "it its this that with as by from has have had will would can "
+    "could should their they them he she we you i not no yes do does "
+    "did but if then than so such into about over under per".split()
+)
+
+
+def _fact_tokens(sentence: str) -> set[str]:
+    """The key facts of one sentence as a token set: content words
+    (stopwords dropped, light stemming of a trailing plural s) and
+    every number, which is a fact that must match exactly."""
+    tokens: set[str] = set()
+    for raw in _normalize_sentence(sentence).split():
+        if raw in _STOPWORDS:
+            continue
+        token = raw
+        if len(token) > 4 and token.endswith("s") and not token.endswith("ss"):
+            token = token[:-1]
+        tokens.add(token)
+    return tokens
+
+
+def _proper_nouns(sentence: str) -> set[str]:
+    """Capitalized words past the first: account and people names.
+    Two sentences naming different accounts state different facts
+    however similar their shape ("Acme expanded seats" is not
+    "Globex expanded seats")."""
+    words = _NON_WORD.sub("", sentence).split()
+    return {
+        word.lower()
+        for word in words[1:]
+        if word[:1].isupper() and word.lower() not in _STOPWORDS
+    }
+
+
+def _same_fact(
+    a: set[str],
+    b: set[str],
+    names_a: set[str] | None = None,
+    names_b: set[str] | None = None,
+) -> bool:
+    """Two sentences state the same key fact when their fact-token
+    sets overlap at least 70% of the smaller set (and share at
+    least two tokens, so one shared word never merges claims).
+    Numbers and proper nouns are hard facts: when both sentences
+    carry numbers (or names) and the sets are disjoint, they
+    disagree, whatever the words around them say ("health is 85"
+    vs "health is 40")."""
+    if not a or not b:
+        return False
+    numbers_a = {t for t in a if any(ch.isdigit() for ch in t)}
+    numbers_b = {t for t in b if any(ch.isdigit() for ch in t)}
+    if numbers_a and numbers_b and numbers_a.isdisjoint(numbers_b):
+        return False
+    if names_a and names_b and names_a.isdisjoint(names_b):
+        return False
+    shared = len(a & b)
+    if shared < 2:
+        return a == b
+    return shared / min(len(a), len(b)) >= 0.7
+
+
 def majority_vote(answers: list[str]) -> tuple[str, int, int]:
     """Deterministic majority vote over the answers.
 
-    Splits each answer into sentences, keeps the sentences that
-    appear in >= 2 of the answers, preserving first-appearance
-    order, and joins them into the consensus text. No LLM call, no
+    v0.20.7: key-fact matching replaces exact-sentence matching.
+    The December live runs scored consensus zero because three
+    models paraphrase: the same fact in different words never
+    matched. Sentences are now clustered by fact-token overlap
+    (_same_fact), a cluster supported by >= 2 distinct answers
+    survives, and its first-appearance wording represents it.
+    Order is first-appearance, not count. No LLM call, no
     synthesis tokens. Returns (consensus text, consensus sentence
-    count, total distinct sentence count)."""
-    first_seen: dict[str, str] = {}
-    counts: dict[str, int] = {}
-    for answer in answers:
-        seen_here: set[str] = set()
+    count, total distinct fact-cluster count)."""
+    # Each cluster: representative sentence, its fact tokens, and
+    # the set of answer indexes supporting it.
+    clusters: list[dict] = []
+    for answer_index, answer in enumerate(answers):
         for sentence in _split_sentences(answer):
-            key = _normalize_sentence(sentence)
-            if not key or key in seen_here:
+            tokens = _fact_tokens(sentence)
+            if not tokens:
                 continue
-            seen_here.add(key)
-            if key not in first_seen:
-                first_seen[key] = sentence
-            counts[key] = counts.get(key, 0) + 1
-    # First-appearance order, not count order.
-    ordered = [first_seen[key] for key in first_seen if counts[key] >= 2]
-    return " ".join(ordered), len(ordered), len(first_seen)
+            names = _proper_nouns(sentence)
+            for cluster in clusters:
+                if _same_fact(tokens, cluster["tokens"], names, cluster["names"]):
+                    cluster["answers"].add(answer_index)
+                    break
+            else:
+                clusters.append(
+                    {
+                        "sentence": sentence,
+                        "tokens": tokens,
+                        "names": names,
+                        "answers": {answer_index},
+                    }
+                )
+    ordered = [
+        cluster["sentence"]
+        for cluster in clusters
+        if len(cluster["answers"]) >= 2
+    ]
+    return " ".join(ordered), len(ordered), len(clusters)
 
 
 def _family(model_name: str) -> str:
