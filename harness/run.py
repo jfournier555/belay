@@ -33,6 +33,7 @@ Usage:
     python -m harness.run setup [--demo | --wizard | --clear-demo]
     python -m harness.run tokens [--file <path>]
     python -m harness.run audit [query] [--decision approved|edited|rejected]
+    python -m harness.run doctor [--json] [--stub]
     python -m harness.run dashboard [--port 8000]
     python -m harness.run launch [--port 8000]
     python -m harness.run mcp
@@ -1344,6 +1345,50 @@ def cmd_audit(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """Read-only diagnostics: version, secrets backend, store
+    integrity, connector health, Ollama/model reachability.
+    Exit code is 1 when any check fails, 0 otherwise."""
+    from harness.selfcheck import run_doctor
+
+    config = Config.from_env()
+    if args.stub:
+        config.stub_mode = True
+    registry = None
+    if not config.stub_mode:
+        # Observed connector health comes from the registry; in
+        # stub mode there is nothing live to observe and building
+        # it would load external MCP servers for no reason.
+        try:
+            registry = build_registry(config)
+        except Exception:
+            registry = None
+    report = run_doctor(config, registry=registry)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        marks = {"pass": "PASS", "fail": "FAIL", "not-verified": "  --"}
+        for check in report["checks"]:
+            print(
+                "%s  %s: %s"
+                % (
+                    marks.get(check["status"], check["status"]),
+                    check["name"],
+                    check["detail"],
+                )
+            )
+            if check.get("action"):
+                print("      -> %s" % check["action"])
+        if report["failures"]:
+            print(
+                "Doctor found %d problem(s)." % report["failures"],
+                file=sys.stderr,
+            )
+        else:
+            print("Doctor found no problems.")
+    return 1 if report["failures"] else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cs-harness",
@@ -1492,6 +1537,13 @@ def build_parser() -> argparse.ArgumentParser:
     audit_p.add_argument("--limit", type=int, default=50, help="Max entries, newest first. Default: 50.")
     audit_p.add_argument("--file", default=None, help="Audit file to read (default: HARNESS_AUDIT_FILE or audit.jsonl with the other stores).")
     audit_p.set_defaults(func=cmd_audit)
+    doctor_p = sub.add_parser(
+        "doctor",
+        help="Read-only diagnostics: version, stores, connector health, Ollama/model. Exit code reflects problems.",
+    )
+    doctor_p.add_argument("--json", action="store_true", help="Print the report as JSON.")
+    doctor_p.add_argument("--stub", action="store_true", help="Report stub-mode state (no live probes).")
+    doctor_p.set_defaults(func=cmd_doctor)
     return parser
 
 
