@@ -447,6 +447,7 @@ def execute_job(config: Config, job: dict):
         proof=draft.proof,
         writes=draft.writes,
         empty=empty,
+        citations=draft.citations,
     )
     if empty:
         logging.getLogger(__name__).warning(

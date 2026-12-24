@@ -355,9 +355,9 @@ class TestSquadAsk(unittest.TestCase):
     def test_logging_writes_one_line(self):
         llm = FakeSquadLLM(
             {
-                "llama3.1:8b": ["Acme renews in June. The health score is 85."],
-                "qwen3.5:4b": ["Acme renews in June. The health score is 85."],
-                "gemma3:12b": ["Acme renews in June. The health score is 85."],
+                "llama3.1:8b": ["Acme renews in June [S1]. The health score is 85 [S1]."],
+                "qwen3.5:4b": ["Acme renews in June [S1]. The health score is 85 [S1]."],
+                "gemma3:12b": ["Acme renews in June [S1]. The health score is 85 [S1]."],
             }
         )
         self._run(llm, ["llama3.1:8b", "qwen3.5:4b", "gemma3:12b"])

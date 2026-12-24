@@ -344,6 +344,7 @@ def _queue_item_dict(item) -> dict:
         "stub_context": stub_context,
         "sources": item.sources,
         "links": item.links or [],
+        "citations": getattr(item, "citations", None) or [],
         "proof": item.proof or [],
         "status": item.status,
         "created_at": item.created_at,
@@ -1947,6 +1948,10 @@ def create_app(
                     "text": result.text,
                     "sources": result.sources,
                     "links": result.links,
+                    "citations": getattr(result, "citations", []) or [],
+                    "citation_check": getattr(
+                        result, "citation_check", None
+                    ),
                     "agent": result.agent,
                     "confidence": result.confidence,
                     "squad": squad,

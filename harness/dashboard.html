@@ -134,6 +134,8 @@
     max-height: 260px; overflow-y: auto; margin: 8px 0;
   }
   .sources-line { color: var(--muted); font-size: 12px; }
+  .draft a { color: var(--blue); }
+  .citation-missing { color: var(--red); }
   .actions { margin-top: 10px; display: flex; gap: 8px; }
   button {
     font: inherit; cursor: pointer; border-radius: 6px; padding: 7px 16px;
@@ -946,6 +948,25 @@ function renderAgents(state) {
         : "never run") + '</div></div>';
   }).join("");
 }
+function citedHtml(text, citations) {
+  // Escape first, then turn [Sn] citations into deep links where
+  // the citation map carries a source URL. A citation with no
+  // link (memory, computed figures) stays plain text, and an
+  // unresolvable [Sn] is marked so the reviewer sees it.
+  var byId = {};
+  (citations || []).forEach(function (c) { if (c && c.id) byId[c.id] = c; });
+  return esc(text).replace(/\[S(\d+)\]/g, function (whole, n) {
+    var c = byId["S" + n];
+    if (c && c.url) {
+      return '<a href="' + esc(safeUrl(c.url)) + '" target="_blank" rel="noopener" title="' +
+        esc(c.label || c.source || "") + '">' + whole + "</a>";
+    }
+    if (!c && (citations || []).length) {
+      return '<span class="citation-missing" title="No gathered record behind this citation">' + whole + "</span>";
+    }
+    return whole;
+  });
+}
 function proofHtml(item) {
   var proofItems = item.proof.map(function (p) {
     return '<li><span class="' + (p.passed ? "pass" : "fail") + '">' +
@@ -1018,7 +1039,7 @@ function queueItemHtml(item) {
     ' <span class="account">' + esc(item.account || "") + '</span></span>' +
     '<span class="when">' + esc(item.created_at) + ' · ' + esc(item.status) + '</span></div>' +
     proofHtml(item) + emptyWarning +
-    '<div class="draft">' + esc(item.draft) + '</div>' +
+    '<div class="draft">' + citedHtml(item.draft, item.citations) + '</div>' +
     stubContext +
     '<div class="edit-slot"></div>' +
     '<div class="sources-line">Sources: ' + esc(item.sources.join(", ") || "none") + '</div>' +
@@ -1347,7 +1368,7 @@ document.getElementById("ask-form").addEventListener("submit", async function (e
     }).join(" ");
     var sources = (res.sources || []).length ? '<div class="note">Sources: ' + esc(res.sources.join(", ")) + '</div>' : "";
     var squadNote = res.squad ? ' <span class="pill">SQUAD</span>' : "";
-    resEl.innerHTML = esc(res.text) + squadNote + sources +
+    resEl.innerHTML = citedHtml(res.text, res.citations) + squadNote + sources +
       (links ? '<div class="actions">' + links + '</div>' : "");
   } else {
     resEl.innerHTML = esc(res.reason || "Work request.") +

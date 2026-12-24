@@ -34,6 +34,7 @@ import time
 from dataclasses import dataclass, field
 
 from .agents.core import Draft, ProofItem, check_proof
+from .citations import verify_citations
 from .llm import OLLAMA_API_BASE, OLLAMA_TIMEOUT, is_ollama_base_url, ollama_models
 from .paths import default_store_path
 from .summarizer import estimate_tokens
@@ -326,7 +327,11 @@ def _complete_with_retry(llm, prompt: str, system: str, model: str, temperature:
 
 
 def _verify_consensus(
-    consensus: str, sources: list[str], links: list[dict], job: dict | None
+    consensus: str,
+    sources: list[str],
+    links: list[dict],
+    job: dict | None,
+    citations: list[dict] | None = None,
 ) -> tuple[bool, list[dict]]:
     """Proof checklist on the consensus only (vote-before-verify).
 
@@ -335,13 +340,12 @@ def _verify_consensus(
     - APPLIES: every gathered source is available to cite (the
       sources item checks each gathered tool name is in the draft's
       sources); the answer carries source links when links were
-      gathered (requires_links).
+      gathered (requires_links); the cited-RAG item when a
+      citation map was supplied (uncited quantified claims and
+      unresolvable [Sn] citations flag).
     - DOES NOT APPLY: the agent checklists' keyword items, which
       name specific facts a particular agent's draft must mention.
-      A free-form Q&A answer has no fixed facts to keyword-check;
-      the citation requirement is what the two items above cover,
-      and the prompt itself instructs the model to cite a source
-      for each fact and say unknown when the records do not say.
+      A free-form Q&A answer has no fixed facts to keyword-check.
     An empty consensus fails verification outright.
     """
     if not consensus.strip():
@@ -352,6 +356,7 @@ def _verify_consensus(
         job=dict(job or {}),
         sources=list(sources or []),
         links=list(links or []),
+        citations=list(citations or []),
     )
     checklist: list[ProofItem] = []
     if sources:
@@ -369,6 +374,8 @@ def _verify_consensus(
             )
         )
     results = check_proof(checklist, draft)
+    if citations:
+        results.append(verify_citations(consensus, list(citations)))
     return all(item.get("passed", True) for item in results), results
 
 
@@ -409,6 +416,7 @@ def run_squad(
     job: dict | None = None,
     models: list[str] | None = None,
     explicit_models: list[str] | None = None,
+    citations: list[dict] | None = None,
     timeout: float = SQUAD_TIMEOUT_SECONDS,
     log_path: str | None = None,
 ) -> SquadResult | None:
@@ -498,7 +506,8 @@ def run_squad(
     latency = time.monotonic() - start
     consensus, kept_count, total_count = majority_vote(answers)
     verification_passed, proof = _verify_consensus(
-        consensus, list(sources or []), list(links or []), job
+        consensus, list(sources or []), list(links or []), job,
+        citations=citations,
     )
     result = SquadResult(
         text=consensus,

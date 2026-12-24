@@ -21,6 +21,7 @@ decides from there.
 import re
 from dataclasses import dataclass, field
 
+from .citations import attach_links, current_citations, verify_citations
 from .llm import GuardedLLM, StubLLM, wrap_llm
 from .privacy import agent_context
 from .squad import run_squad
@@ -135,6 +136,10 @@ class AskAnswer:
     links: list[dict]
     agent: str | None = None
     confidence: str = "medium"
+    # Cited RAG: the [Sn] map for the gathered records and the
+    # verifier result for this answer's citations.
+    citations: list[dict] = field(default_factory=list)
+    citation_check: dict | None = None
 
 @dataclass
 class Handoff:
@@ -220,11 +225,13 @@ def resolve_ask_account(text: str, job: dict) -> tuple[str, bool]:
     return "", False
 
 
-def _build_question_prompt(question: str, registry, budget: TokenBudget, job: dict | None = None) -> tuple[str, str, list[str], list[dict], dict]:
+def _build_question_prompt(question: str, registry, budget: TokenBudget, job: dict | None = None) -> tuple[str, str, list[str], list[dict], dict, list[dict]]:
     """The gather + memory prompt building for a question, shared by
     the single-model path and the squad path, so the squad answers
     the same question from the same records and the same system
-    prompt. Returns (prompt, system_prompt, sources, links, job_data)."""
+    prompt. Returns (prompt, system_prompt, sources, links,
+    job_data, citations): citations is the [Sn] map for the
+    numbered context entries, deep links attached."""
     job_data = dict(job or {})
     if "text" not in job_data:
         job_data["text"] = question
@@ -261,12 +268,13 @@ def _build_question_prompt(question: str, registry, budget: TokenBudget, job: di
     if memory_text:
         context["memory"] = memory_text
 
-    task = f"Answer this question about the account using only the context below: {question}. Cite the source for each fact. If the context does not answer it, say so instead of guessing."
+    task = f"Answer this question about the account using only the context below: {question}. Cite every factual claim with the bracketed number of the context entry it came from, like [S1], in the same sentence. If the context does not answer it, say so instead of guessing."
     prompt = _build_prompt("ask", context, task)
+    citations = attach_links(current_citations(), links)
 
-    system_prompt = "You are Ask Belay, the Q&A side of a sales co-pilot. Answer from the gathered records only, cite sources, and say unknown when the records do not say."
+    system_prompt = "You are Ask Belay, the Q&A side of a sales co-pilot. Answer from the gathered records only, cite each fact as [Sn], and say unknown when the records do not say."
 
-    return prompt, system_prompt, sources, links, job_data
+    return prompt, system_prompt, sources, links, job_data, citations
 
 
 def _answer_with_squad(question: str, registry, llm, budget: TokenBudget, job: dict | None = None) -> AskAnswer | None:
@@ -277,8 +285,8 @@ def _answer_with_squad(question: str, registry, llm, budget: TokenBudget, job: d
     Any exception inside the squad also returns None here; the ask
     path never crashes on squad mode."""
     try:
-        prompt, system_prompt, sources, links, job_data = _build_question_prompt(
-            question, registry, budget, job
+        prompt, system_prompt, sources, links, job_data, citations = (
+            _build_question_prompt(question, registry, budget, job)
         )
         with agent_context("ask"):
             result = run_squad(
@@ -289,6 +297,7 @@ def _answer_with_squad(question: str, registry, llm, budget: TokenBudget, job: d
                 sources=sources,
                 links=links,
                 job=job_data,
+                citations=citations,
             )
     except Exception:
         return None
@@ -300,6 +309,8 @@ def _answer_with_squad(question: str, registry, llm, budget: TokenBudget, job: d
         links=links,
         agent=_suggested_agent(job_data),
         confidence="medium",
+        citations=citations,
+        citation_check=verify_citations(result.text, citations),
     )
 
 
@@ -318,8 +329,8 @@ def answer_question(question: str, registry, llm, budget: TokenBudget, job: dict
             return squad_answer
         # Squad unavailable or produced nothing: degrade to the
         # single-model answer below, never fail the ask.
-    prompt, system_prompt, sources, links, job_data = _build_question_prompt(
-        question, registry, budget, job
+    prompt, system_prompt, sources, links, job_data, citations = (
+        _build_question_prompt(question, registry, budget, job)
     )
 
     try:
@@ -333,7 +344,9 @@ def answer_question(question: str, registry, llm, budget: TokenBudget, job: dict
         sources=sources,
         links=links,
         agent=_suggested_agent(job_data),
-        confidence="medium"
+        confidence="medium",
+        citations=citations,
+        citation_check=verify_citations(response_text, citations),
     )
 
 def handoff_to_draft(
@@ -439,6 +452,7 @@ def _queue_implicit_draft(
             proof=draft.proof,
             writes=draft.writes,
             empty=not draft.text.strip(),
+            citations=draft.citations,
         )
         handoff.queued_item_id = item.id
         handoff.reason += (

@@ -45,6 +45,10 @@ class ApprovalItem:
     sources: list[str] = field(default_factory=list)
     links: list[dict] = field(default_factory=list)
     proof: list[dict] = field(default_factory=list)
+    # Cited RAG map ([Sn] -> source entry + deep link), stored so
+    # the dashboard can render citations as links. Empty on queue
+    # files that predate it.
+    citations: list[dict] = field(default_factory=list)
     status: str = "pending"  # pending | approved | rejected | edited
     created_at: str = field(default_factory=_now_iso)
     decided_at: str | None = None
@@ -71,6 +75,7 @@ class ApprovalItem:
             sources=data.get("sources", []),
             links=data.get("links", []),
             proof=data.get("proof", []),
+            citations=data.get("citations", []),
             status=data.get("status", "pending"),
             created_at=data.get("created_at", _now_iso()),
             decided_at=data.get("decided_at"),
@@ -147,6 +152,7 @@ class ApprovalQueue:
         proof: list[dict] | None = None,
         writes: list[dict] | None = None,
         empty: bool = False,
+        citations: list[dict] | None = None,
     ) -> ApprovalItem:
         """Put a new draft in the queue as pending. Returns the item.
 
@@ -164,6 +170,7 @@ class ApprovalQueue:
             proof=list(proof or []),
             writes=list(writes or []),
             empty=empty,
+            citations=list(citations or []),
         )
         self._items[item.id] = item
         self._save()
