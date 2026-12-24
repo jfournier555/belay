@@ -22,6 +22,7 @@ escalations.json.tmp
 mcp-servers.json
 mcp-servers.json.tmp
 usage.json
+audit.jsonl
 sweep.json
 schedules.json
 demo-seed.json
