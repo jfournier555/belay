@@ -171,6 +171,190 @@ def call_with_backoff(
             delay *= 2
 
 
+# ---------------------------------------------------------------------------
+# Connector self-healing: error classification, health, safe retries.
+# ---------------------------------------------------------------------------
+
+# Error kinds a connector call can fail with. Only transient and
+# rate_limit are worth retrying; auth means the token is stale and
+# retrying the same token cannot heal it; permanent will fail the
+# same way every time.
+ERROR_KINDS = ("auth", "rate_limit", "transient", "permanent")
+
+_AUTH_WORDS = (
+    "unauthorized", "forbidden", "invalid token", "expired token",
+    "token expired", "invalid_grant", "authentication failed",
+    "not authenticated", "invalid api key", "invalid credentials",
+)
+_TRANSIENT_WORDS = (
+    "timeout", "timed out", "connection", "temporarily",
+    "service unavailable", "bad gateway", "gateway timeout",
+    "internal server error", "econnreset", "broken pipe",
+)
+
+
+def _error_status(exc: BaseException) -> int | None:
+    for candidate in (
+        getattr(exc, "status_code", None),
+        getattr(getattr(exc, "response", None), "status_code", None),
+        getattr(exc, "status", None),
+        getattr(exc, "code", None),
+    ):
+        if isinstance(candidate, int) and 100 <= candidate <= 599:
+            return candidate
+    return None
+
+
+def classify_connector_error(exc: BaseException) -> str:
+    """Classify a connector failure: auth | rate_limit | transient
+    | permanent. HTTP status wins when present (401/403 auth,
+    429 rate limit, 5xx transient); otherwise the message is
+    matched. Unknown failures are permanent: retrying an error we
+    do not understand is how a read loop becomes a hammer."""
+    status = _error_status(exc)
+    if status in (401, 403):
+        return "auth"
+    if status == 429:
+        return "rate_limit"
+    if status is not None and status >= 500:
+        return "transient"
+    if is_rate_limit_error(exc):
+        return "rate_limit"
+    text = str(exc).lower()
+    if any(word in text for word in _AUTH_WORDS):
+        return "auth"
+    if any(word in text for word in _TRANSIENT_WORDS):
+        return "transient"
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return "transient"
+    return "permanent"
+
+
+class ConnectorAuthError(RuntimeError):
+    """A connector rejected the configured credentials (401/403):
+    the token is stale or revoked. Raised instead of the raw
+    vendor error so every surface (gather context, writeback
+    result, doctor) says the actionable thing: re-authenticate.
+    The original exception is chained."""
+
+    def __init__(self, connector: str, original: BaseException) -> None:
+        super().__init__(
+            "%s authentication failed (stale or revoked token?): %s. "
+            "Re-authenticate the connector; retrying will not heal it."
+            % (connector, original)
+        )
+        self.connector = connector
+        self.original = original
+
+
+def call_with_connector_retry(
+    fn: Callable[[], object],
+    *,
+    idempotent: bool,
+    attempts: int = 3,
+    base_delay: float = 0.5,
+    max_delay: float = 8.0,
+    sleeper: Callable[[float], None] = time.sleep,
+):
+    """Call ``fn`` with retry-with-backoff on transient and
+    rate-limit failures. Guards:
+
+    - Retries only idempotent/read-safe calls. A non-idempotent
+      call (a write) runs exactly once, whatever it fails with:
+      writeback exactly-once is preserved by never re-running a
+      write whose outcome is unknown.
+    - Auth failures are never retried: a stale token stays stale.
+    - Permanent failures are never retried.
+    """
+    if not idempotent:
+        return fn()
+    delay = base_delay
+    for attempt in range(max(1, attempts)):
+        try:
+            return fn()
+        except Exception as exc:
+            kind = classify_connector_error(exc)
+            if attempt + 1 >= attempts or kind not in (
+                "transient",
+                "rate_limit",
+            ):
+                raise
+            sleeper(min(delay, max_delay))
+            delay *= 2
+
+
+class ConnectorHealth:
+    """Per-connector health from observed calls: last outcome,
+    last error kind, consecutive failures, and whether the last
+    failure was auth (stale token). Thread-safe; in-memory only,
+    rebuilt from live calls each process. A connector with no
+    observed call reports "unknown", never green."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._state: dict[str, dict] = {}
+
+    def _entry(self, connector: str) -> dict:
+        return self._state.setdefault(
+            connector,
+            {
+                "connector": connector,
+                "status": "unknown",
+                "last_error_kind": None,
+                "last_error": None,
+                "consecutive_failures": 0,
+                "calls": 0,
+                "last_checked_at": None,
+            },
+        )
+
+    def record_success(self, connector: str) -> None:
+        with self._lock:
+            entry = self._entry(connector)
+            entry["status"] = "ok"
+            entry["last_error_kind"] = None
+            entry["last_error"] = None
+            entry["consecutive_failures"] = 0
+            entry["calls"] += 1
+            entry["last_checked_at"] = time.time()
+
+    def record_failure(self, connector: str, exc: BaseException) -> str:
+        """Record a failed call; returns the error kind."""
+        kind = classify_connector_error(exc)
+        with self._lock:
+            entry = self._entry(connector)
+            entry["status"] = "stale-token" if kind == "auth" else "failing"
+            entry["last_error_kind"] = kind
+            entry["last_error"] = str(exc)[:300]
+            entry["consecutive_failures"] += 1
+            entry["calls"] += 1
+            entry["last_checked_at"] = time.time()
+        return kind
+
+    def snapshot(self, connectors: list[str] | None = None) -> list[dict]:
+        """Health per connector, sorted by name. Connectors named
+        but never called report unknown."""
+        with self._lock:
+            names = sorted(set(connectors or []) | set(self._state))
+            return [
+                dict(
+                    self._state.get(
+                        name,
+                        {
+                            "connector": name,
+                            "status": "unknown",
+                            "last_error_kind": None,
+                            "last_error": None,
+                            "consecutive_failures": 0,
+                            "calls": 0,
+                            "last_checked_at": None,
+                        },
+                    )
+                )
+                for name in names
+            ]
+
+
 class TTLCache:
     """Thread-safe TTL cache. Values are deep-copied in and out so
     a caller mutating a gathered result cannot poison the entry

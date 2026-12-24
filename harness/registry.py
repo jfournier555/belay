@@ -27,8 +27,11 @@ from typing import Callable
 
 from .summarizer import summarize_tool_result
 from .throttle import (
+    ConnectorAuthError,
+    ConnectorHealth,
     RateLimiter,
     TTLCache,
+    call_with_connector_retry,
     connector_limiter,
     gather_cache,
     register_cache,
@@ -82,6 +85,9 @@ class ToolRegistry:
         crm: str = "salesforce",
         limiter: RateLimiter | None = None,
         cache: TTLCache | None = None,
+        health: ConnectorHealth | None = None,
+        retry_attempts: int = 3,
+        retry_sleeper=None,
     ) -> None:
         self._tools: dict[str, Tool] = {}
         self.crm = crm
@@ -92,6 +98,12 @@ class ToolRegistry:
         self.limiter = limiter if limiter is not None else connector_limiter()
         self.cache = cache if cache is not None else gather_cache()
         register_cache(self.cache)
+        # Connector self-healing: health from observed calls, and
+        # retry-with-backoff for read tools only. Tests inject a
+        # fake sleeper so retries run on fake time.
+        self.health = health if health is not None else ConnectorHealth()
+        self.retry_attempts = retry_attempts
+        self.retry_sleeper = retry_sleeper
 
     def register(self, tool: Tool) -> None:
         """Register a tool. Re-registering the same name replaces it."""
@@ -126,6 +138,13 @@ class ToolRegistry:
         exactly what the limiter exists to slow down. Cache
         invalidation happens on approval/writeback
         (throttle.invalidate_gather_caches) and on TTL expiry.
+
+        Self-healing: read tools retry transient and rate-limit
+        failures with backoff (each attempt takes a rate token);
+        write tools run exactly once, so writeback exactly-once
+        holds. An auth failure (401/403, stale token) is never
+        retried and surfaces as ConnectorAuthError. Every outcome
+        is recorded in connector health.
         """
         tool = self.get(name)
         connector = name.split("_", 1)[0] if "_" in name else name
@@ -140,11 +159,61 @@ class ToolRegistry:
                 hit = self.cache.get(cache_key)
                 if hit is not None:
                     return hit
-        self.limiter.acquire(connector)
-        result = tool.run(**kwargs)
+
+        def _attempt() -> dict:
+            self.limiter.acquire(connector)
+            return tool.run(**kwargs)
+
+        retry_kwargs = {}
+        if self.retry_sleeper is not None:
+            retry_kwargs["sleeper"] = self.retry_sleeper
+        try:
+            result = call_with_connector_retry(
+                _attempt,
+                idempotent=not tool.write,
+                attempts=self.retry_attempts,
+                **retry_kwargs,
+            )
+        except Exception as exc:
+            kind = self.health.record_failure(connector, exc)
+            if kind == "auth" and not isinstance(exc, ConnectorAuthError):
+                raise ConnectorAuthError(connector, exc) from exc
+            raise
+        self.health.record_success(connector)
         if cache_key is not None:
             self.cache.put(cache_key, result)
         return result
+
+    def connector_names(self) -> list[str]:
+        """Connector names behind the registered tools, sorted."""
+        return sorted(
+            {
+                name.split("_", 1)[0] if "_" in name else name
+                for name in self._tools
+            }
+        )
+
+    def health_check(self) -> list[dict]:
+        """Connector health snapshot: one entry per connector with
+        registered tools, plus tool counts. Read-only; it reports
+        observed call outcomes and never probes a vendor with
+        invented arguments, so a connector never called this
+        process reports unknown, not ok."""
+        counts: dict[str, dict] = {}
+        for tool in self._tools.values():
+            connector = (
+                tool.name.split("_", 1)[0] if "_" in tool.name else tool.name
+            )
+            entry = counts.setdefault(
+                connector, {"tools": 0, "write_tools": 0}
+            )
+            entry["tools"] += 1
+            if tool.write:
+                entry["write_tools"] += 1
+        snapshot = self.health.snapshot(self.connector_names())
+        for entry in snapshot:
+            entry.update(counts.get(entry["connector"], {}))
+        return snapshot
 
     def invalidate_cache(self) -> int:
         """Drop this registry's cached gathered context."""
