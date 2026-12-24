@@ -154,6 +154,58 @@ class TestSelectSquadModels(unittest.TestCase):
         self.assertEqual(select_squad_models(["qwen3.5:4b"]), ["qwen3.5:4b"])
         self.assertEqual(select_squad_models([]), [])
 
+    def test_persona_and_custom_models_never_auto_selected(self):
+        # Regression: a pulled persona model (joi, built on an
+        # abliterated qwen) joined the squad on the live host
+        # because auto-selection took every pulled model. Persona
+        # and custom names are excluded; base families fill in.
+        pulled = [
+            "joi:latest",
+            "huihui_ai/qwen3.5-abliterated:9b",
+            "my-persona:latest",
+            "some-custom-model:latest",
+            "qwen3.5:9b",
+            "llama3.1:8b",
+            "gemma3:12b",
+        ]
+        self.assertEqual(
+            select_squad_models(pulled),
+            ["qwen3.5:9b", "llama3.1:8b", "gemma3:12b"],
+        )
+
+    def test_only_persona_models_pulled_selects_nothing(self):
+        # No eligible spoke: the caller falls back to the
+        # single-model answer instead of voting with a persona.
+        self.assertEqual(
+            select_squad_models(["joi:latest", "qwen3.5-abliterated:9b"]),
+            [],
+        )
+
+    def test_embedding_models_excluded(self):
+        self.assertEqual(
+            select_squad_models(["nomic-embed-text:latest", "phi4:14b"]),
+            ["phi4:14b"],
+        )
+
+    def test_explicit_models_honored_as_given(self):
+        llm = FakeSquadLLM(
+            {
+                "joi:latest": ["Health is 85. Renewal is soon."],
+                "qwen3.5:9b": ["Health is 85. Renewal is soon."],
+                "llama3.1:8b": ["Health is 85. Renewal is soon."],
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_squad(
+                "prompt",
+                "system",
+                llm,
+                explicit_models=["joi:latest", "qwen3.5:9b", "llama3.1:8b"],
+                log_path=os.path.join(tmp, "squad_runs.jsonl"),
+            )
+        self.assertIsNotNone(result)
+        self.assertIn("joi:latest", result.models_used)
+
 
 class TestSquadAsk(unittest.TestCase):
     def setUp(self):

@@ -212,13 +212,63 @@ def _family(model_name: str) -> str:
     return str(model_name or "").split(":", 1)[0].strip().lower()
 
 
+# Base-model families auto-selection trusts as squad spokes. A pulled
+# model whose name matches none of these is a custom/persona build
+# (a Modelfile with a system prompt baked in, a roleplay tune, a
+# renamed local model): it reasons as a character, not as a neutral
+# checker, so it never joins the squad on its own. An explicit model
+# choice (run_squad's explicit_models) is always honored as given.
+KNOWN_BASE_FAMILIES = (
+    "qwen", "llama", "gemma", "mistral", "mixtral", "phi",
+    "deepseek", "codellama", "codegemma", "starcoder", "command",
+    "falcon", "granite", "nemotron", "glm", "yi", "solar", "olmo",
+    "smollm", "internlm", "gpt-oss", "devstral", "magistral",
+)
+
+# Name markers that disqualify a model even when a base family also
+# appears in the name: a persona/abliterated derivative of qwen is
+# still a persona model. Embedding models cannot answer at all.
+_EXCLUDED_MARKERS = (
+    "persona", "abliterated", "uncensored", "roleplay",
+    "embed", "bge-", "nomic", "mxbai",
+)
+
+
+def is_base_model(model_name: str) -> bool:
+    """True when a pulled model name looks like a known base family
+    and carries no persona/custom marker. The namespace prefix of a
+    community model (``someone/qwen3:8b``) is ignored for the family
+    match, but markers anywhere in the name disqualify."""
+    name = str(model_name or "").strip().lower()
+    if not name:
+        return False
+    if any(marker in name for marker in _EXCLUDED_MARKERS):
+        return False
+    base = _family(name).rsplit("/", 1)[-1]
+    return any(
+        base == family or base.startswith(family)
+        for family in KNOWN_BASE_FAMILIES
+    )
+
+
 def select_squad_models(pulled: list[str]) -> list[str]:
     """Up to SQUAD_SIZE distinct pulled models, preferring diversity
     across model families: one model per family first (round-robin
     over families in pulled order), then fill any remaining slots
-    with the models skipped. Deduplicated, order stable."""
+    with the models skipped. Deduplicated, order stable.
+
+    Auto-selection only: persona/custom models (is_base_model is
+    False) are excluded, so a persona model that happens to be
+    pulled never becomes a spoke. When nothing eligible is pulled
+    the result is empty and the caller falls back to the
+    single-model answer."""
     seen: set[str] = set()
-    unique = [name for name in (pulled or []) if name and name not in seen and not seen.add(name)]
+    unique = [
+        name
+        for name in (pulled or [])
+        if name and is_base_model(name)
+        and name not in seen and not seen.add(name)
+    ]
     by_family: dict[str, list[str]] = {}
     for name in unique:
         by_family.setdefault(_family(name), []).append(name)
@@ -358,23 +408,36 @@ def run_squad(
     links: list[dict] | None = None,
     job: dict | None = None,
     models: list[str] | None = None,
+    explicit_models: list[str] | None = None,
     timeout: float = SQUAD_TIMEOUT_SECONDS,
     log_path: str | None = None,
 ) -> SquadResult | None:
     """Fan the prompt out to the squad and vote on the answers.
 
     `models` overrides the pulled-model lookup (tests pass fakes
-    here); otherwise ollama_models() is consulted. Returns None
-    when no models are available or Ollama is unreachable: the
-    caller falls back to the single-model answer. Returns a
-    SquadResult (possibly with empty text, when every spoke came
-    back empty) otherwise; the caller falls back on empty text too.
+    here); otherwise ollama_models() is consulted. Either way the
+    list is auto-selected: persona/custom models are excluded (see
+    select_squad_models). `explicit_models` is the human's own
+    choice and is honored exactly as given, persona models
+    included, capped at SQUAD_SIZE. Returns None when no models
+    are available or Ollama is unreachable: the caller falls back
+    to the single-model answer. Returns a SquadResult (possibly
+    with empty text, when every spoke came back empty) otherwise;
+    the caller falls back on empty text too.
     """
     start = time.monotonic()
-    pulled = list(models) if models is not None else ollama_models(_api_base_for(llm))
-    if not pulled:
-        return None
-    selected = select_squad_models(pulled)
+    if explicit_models:
+        seen: set[str] = set()
+        selected = [
+            name
+            for name in explicit_models
+            if name and name not in seen and not seen.add(name)
+        ][:SQUAD_SIZE]
+    else:
+        pulled = list(models) if models is not None else ollama_models(_api_base_for(llm))
+        if not pulled:
+            return None
+        selected = select_squad_models(pulled)
     if not selected:
         return None
 
