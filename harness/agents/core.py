@@ -17,6 +17,7 @@ from ..citations import (
     record_prompt_citations,
     verify_citations,
 )
+from ..compaction import compact_context
 from ..escalations import EscalationStore
 from ..llm import LLMClient
 from ..mcp_client import build_external_calls
@@ -260,6 +261,9 @@ def _build_prompt(agent_name: str, context: dict, task: str) -> str:
     lines.append("")
     lines.append("Context:")
     lines.append(begin)
+    # Compaction: bound the context before it reaches the model.
+    # Keys and order survive; active queue state is exempt.
+    context = compact_context(context)
     # Cited RAG: number every context entry [S1..] in prompt order
     # and record the map for Agent._finish / the ask verifier.
     record_prompt_citations([str(key) for key in context])

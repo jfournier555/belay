@@ -291,9 +291,10 @@ class TestMemoryRenderAndBudget(unittest.TestCase):
         mpath = _temp_path()
         try:
             self._seeded(mpath)
-            # Two short records; a budget that fits one but not both.
+            # Two short records; a budget that fits the compacted
+            # header plus the newest record, but not the older one.
             text = AccountMemory(mpath).render(
-                "Acme Corp", TokenBudget(30)
+                "Acme Corp", TokenBudget(40)
             )
             self.assertIn("Second draft.", text)
             self.assertNotIn("First draft.", text)

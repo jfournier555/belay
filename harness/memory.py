@@ -231,25 +231,29 @@ class AccountMemory:
         return [record for _index, record in indexed]
 
     def render(self, account: str, budget) -> str:
-        """The account's memory as prompt context, bounded by the
-        token budget: newest records first, stops when the next
-        record no longer fits. Empty when the account has no memory
-        or nothing fits."""
+        """The account's memory as prompt context, compacted and
+        bounded: the newest records render in full, older ones as
+        one-line summaries, inside the smaller of the compaction
+        cap and what the token budget has left (harness/
+        compaction.py). Prompt context only; the store keeps every
+        record. Empty when the account has no memory or nothing
+        fits the budget."""
+        from .compaction import MEMORY_CONTEXT_MAX_CHARS, compact_memory_text
+
         records = self.records_for(account)
         if not records:
             return ""
-        parts = []
-        for record in records:
-            text = record.render()
-            if not budget.spend(text):
-                break
-            parts.append(text)
-        if not parts:
+        cap = MEMORY_CONTEXT_MAX_CHARS
+        remaining = budget.remaining() if budget is not None else None
+        if remaining is not None:
+            # chars/4 heuristic, matching estimate_tokens.
+            cap = min(cap, remaining * 4)
+        text = compact_memory_text(records, max_chars=cap)
+        if not text:
             return ""
-        return (
-            "Past work for this account (what the human decided last time):\n"
-            + "\n".join(parts)
-        )
+        if budget is not None and not budget.spend(text):
+            return ""
+        return text
 
     def clear(self, account: str) -> int:
         """Forget one account's memory. Returns how many records were
