@@ -250,7 +250,7 @@ class TestRenewalDeskGathersHubSpot(unittest.TestCase):
         self.assertIn("Names the open renewal deal", labels)
         self.assertIn("Names open support tickets", labels)
         self.assertIn("Cites email threads", labels)
-        self.assertEqual(len(draft.proof), 7)
+        self.assertEqual(len(draft.proof), 8)
         self.assertTrue(all(p["passed"] for p in draft.proof))
         hubspot_links = [
             link for link in draft.links if "hubspot" in link["url"]

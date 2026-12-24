@@ -194,7 +194,7 @@ class TestValueFinderAgent(unittest.TestCase):
         self.assertEqual(len(draft.links), 8)
         # The proof checklist passes end to end in stub mode.
         self.assertTrue(draft.proof_passed)
-        self.assertEqual(len(draft.proof), 9)
+        self.assertEqual(len(draft.proof), 10)
 
     def test_runs_with_hours_and_rate(self):
         agent = AGENTS["value-finder"]

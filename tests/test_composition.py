@@ -331,7 +331,7 @@ class TestQBRComposition(unittest.TestCase):
             # The proof checklist passes end to end, with the extra
             # composition item.
             self.assertTrue(draft.proof_passed)
-            self.assertEqual(len(draft.proof), 6)
+            self.assertEqual(len(draft.proof), 7)
         finally:
             if os.path.exists(path):
                 os.unlink(path)
@@ -370,7 +370,7 @@ class TestQBRComposition(unittest.TestCase):
                 draft.text,
             )
             self.assertTrue(draft.proof_passed)
-            self.assertEqual(len(draft.proof), 6)
+            self.assertEqual(len(draft.proof), 7)
         finally:
             if os.path.exists(path):
                 os.unlink(path)
@@ -397,7 +397,7 @@ class TestQBRComposition(unittest.TestCase):
             )
             self.assertNotIn("Composed from prior", draft.text)
             self.assertTrue(draft.proof_passed)
-            self.assertEqual(len(draft.proof), 5)
+            self.assertEqual(len(draft.proof), 6)
         finally:
             if os.path.exists(path):
                 os.unlink(path)
@@ -454,7 +454,7 @@ class TestQBRComposition(unittest.TestCase):
             self.budget,
         )
         self.assertNotIn("Composed from prior", draft.text)
-        self.assertEqual(len(draft.proof), 5)
+        self.assertEqual(len(draft.proof), 6)
         self.assertTrue(draft.proof_passed)
 
     def test_cli_composition_end_to_end(self):

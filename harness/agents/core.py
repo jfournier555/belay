@@ -43,10 +43,11 @@ class Draft:
     proof: list[dict] = field(default_factory=list)
     writes: list[dict] = field(default_factory=list)
     # Cited RAG map: [{id: "S1", source: <context entry>, label?,
-    # url?}] for the [Sn] citations the prompt asked for. Filled
-    # by Agent._finish from the prompt's recorded map when the
-    # agent does not set it explicitly.
-    citations: list[dict] = field(default_factory=list)
+    # url?}] for the [Sn] citations the prompt asked for. None
+    # means Agent._finish fills it from the prompt's recorded
+    # map; an explicit empty list means the draft is
+    # harness-written (no model prose to citation-check).
+    citations: list[dict] | None = None
 
     @property
     def proof_passed(self) -> bool:
@@ -136,7 +137,7 @@ class Agent:
         filled in from the draft's links, and one citation proof
         item is appended: uncited quantified claims and
         unresolvable [Sn] citations flag for the reviewer."""
-        if not draft.citations:
+        if draft.citations is None:
             recorded = current_citations()
             if recorded and (
                 not draft.sources
@@ -150,6 +151,8 @@ class Agent:
                 # No prompt map (a draft built without _build_prompt):
                 # number the gathered tool sources in order.
                 draft.citations = build_citations(draft.sources)
+            else:
+                draft.citations = []
         if draft.citations:
             draft.citations = attach_links(draft.citations, draft.links)
         draft.proof = check_proof(checklist or self.proof_checklist, draft)

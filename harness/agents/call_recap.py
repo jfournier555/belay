@@ -699,6 +699,9 @@ class CallRecapAndCommitmentsAgent(Agent):
                     links=links,
                     tokens_estimate=estimate_tokens(prompt)
                     + estimate_tokens(text),
+                    # Harness-written note, no model prose to
+                    # citation-check.
+                    citations=[],
                 ),
                 checklist=checklist,
             )

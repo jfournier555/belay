@@ -124,10 +124,16 @@ def find_citations(text: str) -> list[int]:
 def _claim_sentences(text: str) -> list[str]:
     """Sentences that carry a quantified factual claim: a digit,
     declarative (not a question), not a heading or the task echo.
-    The stub header and the debug-context echo are not prose."""
+    The stub header and the debug-context echo are not prose.
+    Harness-computed blocks appended after the model prose (the
+    commitments table, quantified figures, and friends, marked
+    "(harness" in their header) are not model claims either:
+    scanning stops at the first such header."""
     body = (text or "").split(_STUB_CONTEXT_MARKER)[0]
     claims = []
     for line in body.splitlines():
+        if "(harness" in line.lower():
+            break
         stripped = line.strip().lstrip("-*#> ").strip()
         if not stripped or stripped.startswith("[STUB"):
             continue

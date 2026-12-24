@@ -263,7 +263,7 @@ class TestRenewalDeskGathersLinear(unittest.TestCase):
             if p["label"] == "Cites open engineering issues"
         ][0]
         self.assertTrue(linear_item["passed"])
-        self.assertEqual(len(draft.proof), 7)
+        self.assertEqual(len(draft.proof), 8)
         linear_links = [
             link for link in draft.links if "linear.invalid" in link["url"]
         ]

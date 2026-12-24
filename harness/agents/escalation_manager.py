@@ -541,6 +541,10 @@ class EscalationManagerAgent(Agent):
                 sources=sources,
                 links=links,
                 tokens_estimate=estimate_tokens(prompt) + estimate_tokens(text),
+                # The status branch drafts without a model call
+                # (prompt stays empty): harness-written text is
+                # not citation-checked. Model branches auto-fill.
+                citations=[] if not prompt else None,
             ),
             checklist=checklist,
         )
