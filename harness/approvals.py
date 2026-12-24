@@ -108,12 +108,21 @@ class ApprovalQueue:
     records (open -> escalated) and resolves the records its closure
     section names. A failed transition is swallowed the same way:
     the queue decision stands either way.
+
+    Takes an optional AuditLog: when one is attached, every
+    decision appends an audit entry (who/when/draft/agent/
+    account). `audit_actor` names the surface deciding (cli,
+    dashboard, mcp). A failed audit append is swallowed the same
+    way as memory: the decision stands, and `belay doctor` flags
+    an unwritable audit file.
     """
 
-    def __init__(self, path: str = "approvals.json", memory=None, escalations=None) -> None:
+    def __init__(self, path: str = "approvals.json", memory=None, escalations=None, audit=None, audit_actor: str = "local") -> None:
         self.path = path
         self.memory = memory
         self.escalations = escalations
+        self.audit = audit
+        self.audit_actor = audit_actor
         self._items: dict[str, ApprovalItem] = {}
         self._load()
 
@@ -221,6 +230,16 @@ class ApprovalQueue:
         except Exception:
             return
 
+    def _audit(self, item: ApprovalItem, decision: str) -> None:
+        """Append the decision to the audit log when one is
+        attached. A failed append never breaks the decision."""
+        if self.audit is None:
+            return
+        try:
+            self.audit.record(decision, item, actor=self.audit_actor)
+        except Exception:
+            return
+
     def _decide(
         self, item_id: str, status: str, note: str | None
     ) -> ApprovalItem:
@@ -231,6 +250,7 @@ class ApprovalQueue:
         item.decided_at = _now_iso()
         item.note = note
         self._save()
+        self._audit(item, status)
         self._remember(item, status)
         if status == "approved":
             self._escalation_outcome(item)
@@ -280,6 +300,7 @@ class ApprovalQueue:
         item.status = "edited"
         item.decided_at = _now_iso()
         self._save()
+        self._audit(item, "edited")
         self._remember(item, "edited", old_draft=old_draft)
         return item
 

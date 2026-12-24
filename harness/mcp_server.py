@@ -39,6 +39,7 @@ import sys
 from mcp.server.fastmcp import FastMCP
 
 from harness import AGENTS, AccountMemory, ApprovalQueue, Config, EscalationStore
+from harness.audit import AuditLog
 from harness.run import build_registry, execute_job
 from harness.writeback import execute_writes, parse_change_spec
 
@@ -88,6 +89,8 @@ def _queue(config: Config) -> ApprovalQueue:
         config.approvals_file,
         memory=AccountMemory(config.memory_file),
         escalations=EscalationStore(config.escalations_file),
+        audit=AuditLog(config.audit_file),
+        audit_actor="mcp",
     )
 
 

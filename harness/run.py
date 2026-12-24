@@ -32,6 +32,7 @@ Usage:
     python -m harness.run backup create|list|restore <path>
     python -m harness.run setup [--demo | --wizard | --clear-demo]
     python -m harness.run tokens [--file <path>]
+    python -m harness.run audit [query] [--decision approved|edited|rejected]
     python -m harness.run dashboard [--port 8000]
     python -m harness.run launch [--port 8000]
     python -m harness.run mcp
@@ -603,10 +604,14 @@ def cmd_approvals(args: argparse.Namespace) -> int:
     approving an escalation-manager draft moves its records to
     escalated and resolves the ones its closure section names."""
     config = Config.from_env()
+    from harness.audit import AuditLog
+
     queue = ApprovalQueue(
         config.approvals_file,
         memory=AccountMemory(config.memory_file),
         escalations=EscalationStore(config.escalations_file),
+        audit=AuditLog(config.audit_file),
+        audit_actor="cli",
     )
     if args.action == "list":
         items = queue.list_pending()
@@ -1305,6 +1310,40 @@ def cmd_tokens(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_audit(args: argparse.Namespace) -> int:
+    """Search the approval audit log: who decided what, when.
+    Newest first. Read-only."""
+    from harness.audit import AuditLog
+
+    config = Config.from_env()
+    log = AuditLog(args.file or config.audit_file)
+    entries = log.search(
+        query=args.query,
+        decision=args.decision,
+        agent=args.agent,
+        account=args.account,
+        draft_id=args.draft,
+        limit=args.limit,
+    )
+    if not entries:
+        print("No audit entries match.")
+        return 0
+    for entry in entries:
+        print(
+            "%s  %-9s %s  %s  %s  (%s/%s)"
+            % (
+                entry.get("timestamp", ""),
+                entry.get("decision", ""),
+                entry.get("draft_id", ""),
+                entry.get("agent", ""),
+                entry.get("account", ""),
+                entry.get("actor", ""),
+                entry.get("user", ""),
+            )
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cs-harness",
@@ -1441,6 +1480,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Ledger file to read (default: BELAY_USAGE_FILE or usage.json with the other stores).",
     )
     tokens_p.set_defaults(func=cmd_tokens)
+    audit_p = sub.add_parser(
+        "audit",
+        help="Search the approval audit log (who approved/edited/rejected what, when).",
+    )
+    audit_p.add_argument("query", nargs="?", help="Free-text match across audit fields.")
+    audit_p.add_argument("--decision", choices=["approved", "edited", "rejected"], help="Only this decision.")
+    audit_p.add_argument("--agent", help="Only this agent.")
+    audit_p.add_argument("--account", help="Only this account.")
+    audit_p.add_argument("--draft", help="Only this draft id.")
+    audit_p.add_argument("--limit", type=int, default=50, help="Max entries, newest first. Default: 50.")
+    audit_p.add_argument("--file", default=None, help="Audit file to read (default: HARNESS_AUDIT_FILE or audit.jsonl with the other stores).")
+    audit_p.set_defaults(func=cmd_audit)
     return parser
 
 

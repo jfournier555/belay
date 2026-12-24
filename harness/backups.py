@@ -50,7 +50,7 @@ def _store_files(directory: str) -> list[str]:
     return sorted(
         name
         for name in names
-        if name.endswith(".json")
+        if name.endswith((".json", ".jsonl"))
         and os.path.isfile(os.path.join(directory, name))
     )
 
@@ -175,7 +175,7 @@ def restore_backup(backup_path: str, data_dir_path: str | None = None) -> str | 
             members = [
                 info
                 for info in zf.infolist()
-                if info.filename.endswith(".json")
+                if info.filename.endswith((".json", ".jsonl"))
                 and "/" not in info.filename.rstrip("/")
                 and not info.filename.startswith(("/", ".."))
                 and not info.is_dir()
@@ -205,7 +205,7 @@ def restore_backup(backup_path: str, data_dir_path: str | None = None) -> str | 
         members = [
             info
             for info in zf.infolist()
-            if info.filename.endswith(".json")
+            if info.filename.endswith((".json", ".jsonl"))
             and "/" not in info.filename.rstrip("/")
             and not info.filename.startswith(("/", ".."))
             and not info.is_dir()

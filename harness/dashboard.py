@@ -48,6 +48,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from . import AGENTS, __version__
 from .agents import _extract_account
 from .approvals import ApprovalQueue
+from .audit import AuditLog
 from .book import (
     EARLY_STAGES,
     assess_opportunity_stall,
@@ -1635,6 +1636,8 @@ def create_app(
             cfg.approvals_file,
             memory=AccountMemory(cfg.memory_file),
             escalations=EscalationStore(cfg.escalations_file),
+            audit=AuditLog(cfg.audit_file),
+            audit_actor="dashboard",
         )
 
     def get_memory() -> AccountMemory:
