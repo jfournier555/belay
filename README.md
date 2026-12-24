@@ -1,6 +1,6 @@
 # Belay
 
-**A sales co-pilot.** Current version: **v0.20.8**, 28 agents, 10 connectors, 1520 tests, 1517 passing and 3 skipped pending workflow scope.
+**A sales co-pilot.** Current version: **v0.20.9**, 28 agents, 10 connectors, 1570 tests, 1567 passing and 3 skipped pending workflow scope.
 
 ![Belay: A sales co-pilot. You pilot, Belay drafts with sources, nothing leaves without approval. Red rock mountains at golden hour.](assets/belay-banner.jpg)
 
