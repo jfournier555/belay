@@ -210,14 +210,18 @@ class _TieBreakLLM:
 class TestRouterTieBreakerWired(unittest.TestCase):
     def test_tie_breaker_model_is_consulted(self):
         # "renewal" scores for renewal-desk, "risk" for
-        # risk-watcher: a keyword tie the router model must break.
+        # risk-watcher: a keyword tie. Under Ask less (the legacy
+        # preset, floor off) the router model breaks it; under the
+        # Balanced default the same tie is a clarifying question
+        # and the model is not consulted (v0.20.10, covered in
+        # tests/test_router_confidence.py).
         from harness.ask import AskAnswer, handoff_to_draft
 
         llm = _TieBreakLLM()
         handoff = handoff_to_draft(
             "renewal risk for Acme",
             AskAnswer(text="", sources=[], links=[]),
-            {"account": "Acme"},
+            {"account": "Acme", "router_ask_preset": "ask_less"},
             llm=llm,
         )
         self.assertGreaterEqual(llm.calls, 1)

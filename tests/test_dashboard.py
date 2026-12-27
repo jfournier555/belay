@@ -217,15 +217,18 @@ class TestDashboardApp(unittest.TestCase):
         self.assertIn("Approval queue", res.text)
 
     def test_index_renders_llm_header_code(self):
-        # The header names the connected LLM: stub mode keeps
-        # "· stub mode", otherwise "· {provider_label} {model}".
-        # The JS is not executed in tests, so pin the composition
-        # and the wizard's use of the label instead of the raw key.
+        # The header carries the LLM ready indicator (v0.20.10):
+        # a dot plus the model name, polled from /api/llm-status.
+        # Stub mode keeps "· stub mode" on the version line. The
+        # JS is not executed in tests, so pin the composition and
+        # the wizard's use of the label instead of the raw key.
         res = self.client.get("/")
         self.assertEqual(res.status_code, 200)
         self.assertIn('" · stub mode"', res.text)
-        self.assertIn("state.llm.provider_label", res.text)
-        self.assertIn("state.llm.model", res.text)
+        self.assertIn('id="llm-dot"', res.text)
+        self.assertIn('id="llm-model-label"', res.text)
+        self.assertIn('fetch("/api/llm-status")', res.text)
+        self.assertIn("setInterval(loadLlmStatus, 15000)", res.text)
         self.assertIn("setup.llm.provider_label", res.text)
         self.assertNotIn("setup.llm.provider)", res.text)
 

@@ -13,7 +13,7 @@ and check the portfolio. A new user should reach the first approved
 suggestion in under 10 minutes.
 
 1. **Install and launch.** Packaged app: run `belay` (or double-click the app) and the dashboard opens in your browser. From source: run `./bootstrap.sh` once, then start the dashboard with `python -m harness.run dashboard` and open http://127.0.0.1:8000.
-2. **Pick a language model.** The first-run wizard opens on an empty install. Ollama is the default: it runs on this machine and needs no key. The wizard offers to install Ollama and pull the model for you. A hosted provider instead needs its API key, saved under Settings.
+2. **Pick a language model.** The first-run wizard opens on an empty install. Ollama is the default: it runs on this machine and needs no key. The wizard offers to install Ollama and pull the model for you. A hosted provider instead needs its API key, saved under Settings. The dashboard header then shows the model name with a readiness dot: green means ready, red means down, amber means unknown or stub sample drafts. The check is a light probe (reachable, model pulled, or key configured); it never runs a generation to test, and a hosted provider shows ready on configuration alone, not a live verification.
 3. **Connect your sources.** Open Settings, then the Connectors card. Salesforce needs an instance URL and an access token; Slack needs a bot token; Gong needs an access token. The same card holds HubSpot, Gmail, Zoom, Zendesk, Linear, and Google Calendar. Leave a source unconnected and Belay drafts from realistic sample data instead, labeled STUB.
 4. **Approve a first draft.** Open the Queue tab. Every draft waits for a human: Approve to use it, Reject to drop it, Edit to fix it first (the edit is recorded as memory, so the next run learns the correction). Nothing writes back to Salesforce until you approve a draft that carries a write plan.
 5. **Ask Belay.** Use the Ask Belay bar at the top of the dashboard. Name the account: `draft a renewal brief for Acme Corp`. A question that spans accounts (for example, which account has the most risk) is answered from the queue and memory instead of drafting.
@@ -36,6 +36,22 @@ writes anything. Every decision is recorded as memory for that
 account, so later drafts and Ask Belay answers build on what you
 decided.
 
+The core agents (risk, brief, renewal, champion change, QBR)
+declare the inputs they require. When a required input could not
+be gathered, the draft does not fill the gap: it carries an
+UNKNOWN pill, an Unknowns list naming each missing input as a
+question, and a failed completeness item, so you see the hole
+before you approve. Gathering an empty result counts as gathered;
+the check proves the look happened, not that the source was fresh
+or complete.
+
+From the command line, `belay eval` runs golden cases for those
+five agents against the demo book: deterministic checks only
+(facts present, citations resolve, numbers match the source, no
+other account's names, the approval gate holds, unknowns asked
+instead of filled). It uses the stub model, so it proves the
+harness plumbing, not a real model's writing.
+
 ## Ask Belay
 
 The Ask Belay bar sits at the top of every dashboard page. It takes
@@ -51,6 +67,14 @@ The same question-and-answer path is available from the command
 line as `belay ask "question"`, with `--account` to name the
 account. Work requests from Ask Belay always go through the
 approval queue; questions never queue a draft.
+
+When a request could plausibly go to two agents, Belay asks a
+clarifying question naming the candidates instead of guessing,
+and no draft is queued until you say which. Settings holds the
+preference: Ask more, Balanced (the default), or Ask less. Naming
+the agent or the work plainly always routes straight through.
+The match behind this is keyword-based and crude; it stops a
+coin-flip guess, it does not prove the chosen agent is right.
 
 ## Squad mode
 

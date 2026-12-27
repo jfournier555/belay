@@ -8,6 +8,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
     _gather,
@@ -89,6 +90,40 @@ class RenewalDeskAgent(Agent):
             requires_links=True,
         ),
     ]
+    # Required-inputs contract (v0.20.10), CRM-agnostic: each
+    # input names its Salesforce and HubSpot forms, so the same
+    # contract holds on either CRM path. A missing renewal
+    # opportunity is an unknown question, never an invented date
+    # or amount.
+    required_sources = [
+        RequiredSource(
+            "Account record",
+            ("salesforce_get_account", "hubspot_get_company"),
+            "Which account record should this renewal plan be based on?",
+        ),
+        RequiredSource(
+            "Open renewal opportunity",
+            ("salesforce_list_opportunities", "hubspot_list_deals"),
+            "What is the open renewal opportunity: amount, stage, "
+            "and close date?",
+        ),
+        RequiredSource(
+            "Open support cases",
+            ("salesforce_list_cases", "hubspot_list_tickets"),
+            "What support cases are open on this account?",
+        ),
+        RequiredSource(
+            "Customer messages",
+            ("gmail_search_messages", "slack_search_messages"),
+            "What has the customer said recently about the renewal?",
+        ),
+        RequiredSource(
+            "Open engineering issues",
+            ("linear_list_issues",),
+            "What engineering issues are open that could block "
+            "the renewal?",
+        ),
+    ]
 
     def run(self, job, registry, llm, budget):
         account = _extract_account(job)
@@ -135,6 +170,9 @@ class RenewalDeskAgent(Agent):
                 sources=sources,
                 links=links,
                 tokens_estimate=estimate_tokens(prompt) + estimate_tokens(text),
+                gathered_inputs=[
+                    key for key in ("memory",) if key in context
+                ],
             ),
             checklist=checklist,
         )

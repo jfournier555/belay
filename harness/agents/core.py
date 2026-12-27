@@ -27,12 +27,87 @@ from ..summarizer import TokenBudget, estimate_tokens
 
 
 @dataclass
+class RequiredSource:
+    """One required gathered input in an agent's contract
+    (v0.20.10): what the agent must have gathered before its draft
+    can claim to cover the job.
+
+    `any_of` names the gathered inputs that satisfy the contract:
+    tool names that must be among the draft's successfully called
+    sources, or context markers an agent passes in
+    Draft.gathered_inputs ("prior_agent_drafts" when composition
+    carries the input, "memory"). Alternatives are how one
+    contract covers both CRMs (salesforce_get_account or
+    hubspot_get_company) and composed vs direct gathers.
+
+    When none of `any_of` was gathered, the input is missing and
+    surfaces as an unknown: `question` is put to the reviewer in
+    the draft and the proof checklist, never filled with a guess.
+    Detection is deterministic set membership over what the gather
+    step actually returned; a tool that failed or was skipped for
+    budget is not in the sources and does not satisfy the contract.
+    An input that gathered successfully but came back empty does
+    satisfy it: empty is a finding, missing is a gap. That is the
+    honest limit of the contract: it checks presence of the
+    gather, not freshness or completeness of the records."""
+
+    label: str
+    any_of: tuple[str, ...]
+    question: str
+
+    def missing_from(self, gathered: set[str]) -> bool:
+        return not any(name in gathered for name in self.any_of)
+
+    def unknown(self) -> dict:
+        """The unknown flag for this missing input, as stored on
+        the draft and the queue item."""
+        return {
+            "label": self.label,
+            "question": self.question,
+            "looked_for": list(self.any_of),
+        }
+
+
+def unknowns_block(unknowns: list[dict]) -> str:
+    """The harness-written unknowns section appended to a draft
+    whose required inputs were not all gathered. Each missing
+    input is a question for the reviewer, stated as unknown; the
+    draft must not paper over it with filler, and this block is
+    how the queue shows that it did not."""
+    lines = [
+        "Unknowns (harness-computed): required inputs not gathered. "
+        "These are questions, not findings; do not treat any draft "
+        "text above as answering them.",
+    ]
+    for unknown in unknowns:
+        lines.append(
+            "- Unknown: %s. Question: %s (looked for: %s)"
+            % (
+                unknown.get("label", "required input"),
+                unknown.get("question", "What is this input?"),
+                ", ".join(unknown.get("looked_for") or []) or "n/a",
+            )
+        )
+    return "\n".join(lines)
+
+
+@dataclass
 class Draft:
     """What an agent produced. Always goes to the approval queue next.
 
     `writes` is the write plan a write draft carries (v1.3.0): the ops
     the executor runs if, and only if, a human approves the draft.
-    Read-only drafts carry none."""
+    Read-only drafts carry none.
+
+    `gathered_inputs` is the non-tool context the agent gathered
+    (markers such as "prior_agent_drafts" or "memory"), unioned
+    with `sources` for the required-sources contract. `unknowns`
+    is the missing-required-input flags Agent._finish computed
+    (an agent may also seed it with a gap only it can detect,
+    such as champion-change finding no champion on record);
+    _finish merges, appends the unknowns block to the text, and
+    flags the proof checklist. The queue stores the flags with
+    the draft."""
 
     text: str
     agent: str
@@ -42,6 +117,8 @@ class Draft:
     tokens_estimate: int = 0
     proof: list[dict] = field(default_factory=list)
     writes: list[dict] = field(default_factory=list)
+    gathered_inputs: list[str] = field(default_factory=list)
+    unknowns: list[dict] = field(default_factory=list)
     # Cited RAG map: [{id: "S1", source: <context entry>, label?,
     # url?}] for the [Sn] citations the prompt asked for. None
     # means Agent._finish fills it from the prompt's recorded
@@ -112,7 +189,13 @@ def check_proof(checklist: list[ProofItem], draft: Draft) -> list[dict]:
 
 
 class Agent:
-    """One specialist agent."""
+    """One specialist agent.
+
+    `required_sources` is the required-inputs contract
+    (v0.20.10), declared by the five core agents (risk-watcher,
+    briefer, renewal-desk, champion-change, qbr-builder). Agents
+    that declare none keep their previous behavior exactly: no
+    unknowns block, no extra proof item."""
 
     name: str = ""
     display_name: str = ""
@@ -120,6 +203,19 @@ class Agent:
     keywords: list[str] = []
     implemented: bool = True
     proof_checklist: list[ProofItem] = []
+    required_sources: list[RequiredSource] = []
+
+    def missing_required_sources(self, draft: Draft) -> list[dict]:
+        """The unknown flags for required inputs this draft did
+        not gather. Deterministic: gathered means the tool call
+        succeeded within budget (it is in draft.sources) or the
+        agent recorded the context marker in gathered_inputs."""
+        gathered = set(draft.sources) | set(draft.gathered_inputs)
+        return [
+            required.unknown()
+            for required in self.required_sources
+            if required.missing_from(gathered)
+        ]
 
     def _finish(
         self, draft: Draft, checklist: list[ProofItem] | None = None
@@ -136,7 +232,16 @@ class Agent:
         sources, so a stale map is never attached), deep links are
         filled in from the draft's links, and one citation proof
         item is appended: uncited quantified claims and
-        unresolvable [Sn] citations flag for the reviewer."""
+        unresolvable [Sn] citations flag for the reviewer.
+
+        Required sources (v0.20.10): for an agent declaring a
+        contract, missing inputs become unknowns on the draft,
+        one proof item flags them with their questions, and the
+        unknowns block is appended to the draft text after the
+        proof and citation checks, so unknown text can never
+        satisfy a proof keyword or pose as a cited claim. The
+        draft still queues either way; the flag is for the
+        reviewer, same as every proof item."""
         if draft.citations is None:
             recorded = current_citations()
             if recorded and (
@@ -160,6 +265,35 @@ class Agent:
             draft.proof.append(
                 verify_citations(draft.text, draft.citations)
             )
+        if self.required_sources or draft.unknowns:
+            unknowns = list(draft.unknowns)
+            seen = {u.get("label") for u in unknowns}
+            for unknown in self.missing_required_sources(draft):
+                if unknown["label"] not in seen:
+                    unknowns.append(unknown)
+                    seen.add(unknown["label"])
+            draft.unknowns = unknowns
+            draft.proof.append(
+                {
+                    "label": "Required inputs gathered or asked as unknowns",
+                    "passed": not unknowns,
+                    "detail": (
+                        "; ".join(
+                            "unknown: %s -- %s"
+                            % (u.get("label"), u.get("question"))
+                            for u in unknowns
+                        )
+                        if unknowns
+                        else "ok"
+                    ),
+                }
+            )
+            if unknowns:
+                draft.text = (
+                    draft.text.rstrip()
+                    + "\n\n"
+                    + unknowns_block(unknowns)
+                )
         return draft
 
     def run(

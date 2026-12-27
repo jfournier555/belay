@@ -61,6 +61,13 @@ class ApprovalItem:
     # dashboard, the CLI, and the event log all show it as a
     # failure, never as a draft.
     empty: bool = False
+    # v0.20.10: required inputs the agent did not gather, as
+    # unknown flags ({label, question, looked_for}). The same
+    # unknowns are appended to the draft text and flagged in the
+    # proof checklist; storing them structured lets the queue
+    # surface them without parsing prose. Empty on queue files
+    # that predate the contract.
+    unknowns: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -90,6 +97,7 @@ class ApprovalItem:
                 if "empty" in data
                 else not data.get("draft", "").strip()
             ),
+            unknowns=data.get("unknowns", []) or [],
         )
 
 
@@ -162,13 +170,17 @@ class ApprovalQueue:
         writes: list[dict] | None = None,
         empty: bool = False,
         citations: list[dict] | None = None,
+        unknowns: list[dict] | None = None,
     ) -> ApprovalItem:
         """Put a new draft in the queue as pending. Returns the item.
 
         `writes` is the draft's write plan (v1.3.0): the ops the
         executor runs if, and only if, a human approves the draft.
         `empty` (v0.20.3) marks a draft the model failed to produce:
-        still queued, but flagged so every surface shows the failure."""
+        still queued, but flagged so every surface shows the failure.
+        `unknowns` (v0.20.10) carries the missing-required-input
+        flags with the draft, so the reviewer sees the questions
+        next to the draft that could not answer them."""
         item = ApprovalItem(
             id="appr-" + uuid.uuid4().hex[:8],
             agent=agent,
@@ -180,6 +192,7 @@ class ApprovalQueue:
             writes=list(writes or []),
             empty=empty,
             citations=list(citations or []),
+            unknowns=list(unknowns or []),
         )
         self._items[item.id] = item
         self._save()

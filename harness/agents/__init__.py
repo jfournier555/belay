@@ -205,6 +205,7 @@ from __future__ import annotations
 from .core import (
     Agent,
     Draft,
+    RequiredSource,
     GMAIL_APP_HOST,
     GONG_APP_HOST,
     HUBSPOT_APP_HOST,
@@ -276,6 +277,7 @@ from .core import (
     extract_links,
     format_money,
     quantify_time_savings,
+    unknowns_block,
 )
 
 from .adoption_gaps import (

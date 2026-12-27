@@ -8,6 +8,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
     _gather,
@@ -51,6 +52,26 @@ class BrieferAgent(Agent):
             requires_links=True,
         ),
     ]
+    # Required-inputs contract (v0.20.10): a brief without the
+    # account record, recent activity, or the calendar is missing
+    # its inputs, and the draft must ask instead of filling.
+    required_sources = [
+        RequiredSource(
+            "Account record",
+            ("salesforce_get_account", "hubspot_get_company"),
+            "Which account record should this brief be based on?",
+        ),
+        RequiredSource(
+            "Recent activity",
+            ("slack_search_messages",),
+            "What has changed recently on this account?",
+        ),
+        RequiredSource(
+            "Upcoming meetings",
+            ("gcal_list_events",),
+            "When is the meeting this brief is for, and who is in it?",
+        ),
+    ]
 
     def run(self, job, registry, llm, budget):
         account = _extract_account(job)
@@ -85,5 +106,8 @@ class BrieferAgent(Agent):
                 sources=sources,
                 links=links,
                 tokens_estimate=estimate_tokens(prompt) + estimate_tokens(text),
+                gathered_inputs=[
+                    key for key in ("memory",) if key in context
+                ],
             )
         )

@@ -8,6 +8,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _compose_sources,
     _extract_account,
@@ -65,6 +66,32 @@ class QBRBuilderAgent(Agent):
         ProofItem(
             "Draft carries source links",
             requires_links=True,
+        ),
+    ]
+    # Required-inputs contract (v0.20.10). Composition carries
+    # outcomes, risks, and activity in the prior drafts, so
+    # "prior_agent_drafts" satisfies those inputs on the composed
+    # path; the account record is always gathered directly.
+    required_sources = [
+        RequiredSource(
+            "Account record",
+            ("salesforce_get_account", "hubspot_get_company"),
+            "Which account record should this QBR be based on?",
+        ),
+        RequiredSource(
+            "Opportunities and outcomes",
+            ("salesforce_list_opportunities", "prior_agent_drafts"),
+            "What outcomes and opportunities should this QBR report?",
+        ),
+        RequiredSource(
+            "Open cases and risks",
+            ("salesforce_list_cases", "prior_agent_drafts"),
+            "What open cases and risks should this QBR name?",
+        ),
+        RequiredSource(
+            "Recent activity",
+            ("slack_search_messages", "prior_agent_drafts"),
+            "What recent activity shows adoption this quarter?",
         ),
     ]
 
@@ -131,6 +158,11 @@ class QBRBuilderAgent(Agent):
                     links=links,
                     tokens_estimate=estimate_tokens(prompt)
                     + estimate_tokens(text),
+                    gathered_inputs=[
+                        key
+                        for key in ("prior_agent_drafts", "memory")
+                        if key in context
+                    ],
                 ),
                 checklist=checklist,
             )
@@ -168,6 +200,11 @@ class QBRBuilderAgent(Agent):
                 sources=sources,
                 links=links,
                 tokens_estimate=estimate_tokens(prompt) + estimate_tokens(text),
+                gathered_inputs=[
+                    key
+                    for key in ("prior_agent_drafts", "memory")
+                    if key in context
+                ],
             )
         )
 

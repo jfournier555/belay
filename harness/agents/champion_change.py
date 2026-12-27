@@ -8,6 +8,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _BUDGET_TITLE_WORDS,
     _SENIOR_TITLE_WORDS,
     _build_prompt,
@@ -446,6 +447,39 @@ class ChampionChangeAgent(Agent):
             requires_links=True,
         ),
     ]
+    # Required-inputs contract (v0.20.10): departure evidence
+    # lives in email, calls, and chat, so each channel is a
+    # required gather. The champion's identity is the other
+    # required input; only this agent can detect it (job, prior
+    # draft, or memory), so run() seeds it as an unknown when no
+    # champion is on record.
+    required_sources = [
+        RequiredSource(
+            "Account record",
+            ("salesforce_get_account", "hubspot_get_company"),
+            "Which account record should this rebuild be based on?",
+        ),
+        RequiredSource(
+            "Customer email",
+            ("gmail_search_messages",),
+            "What recent email names the champion or their departure?",
+        ),
+        RequiredSource(
+            "Call records",
+            (
+                "gong_list_calls",
+                "gong_search_transcripts",
+                "zoom_list_recordings",
+                "zoom_search_transcripts",
+            ),
+            "What recent calls show who the champion is or was?",
+        ),
+        RequiredSource(
+            "Customer chat signals",
+            ("slack_search_messages",),
+            "What chat signals name the champion or a successor?",
+        ),
+    ]
 
     def run(self, job, registry, llm, budget):
         account = _extract_account(job)
@@ -616,6 +650,30 @@ class ChampionChangeAgent(Agent):
                 sources=sources,
                 links=links,
                 tokens_estimate=estimate_tokens(prompt) + estimate_tokens(text),
+                gathered_inputs=[
+                    key
+                    for key in ("prior_agent_drafts", "memory")
+                    if key in context
+                ],
+                unknowns=(
+                    []
+                    if champion is not None
+                    else [
+                        {
+                            "label": "Champion identity",
+                            "question": (
+                                "Who is or was the champion on this "
+                                "account? No champion is named in "
+                                "the job, a prior draft, or memory."
+                            ),
+                            "looked_for": [
+                                "job champion",
+                                "prior_agent_drafts",
+                                "memory",
+                            ],
+                        }
+                    ]
+                ),
             ),
             checklist=checklist,
         )

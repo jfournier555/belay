@@ -16,6 +16,15 @@ routes with the router's LLM tie-breaker wired in, and when the job
 names an approvals file the draft is run and queued as pending.
 Nothing implicit ever sends: the queue is the landing spot, a human
 decides from there.
+
+v0.20.10: the router confidence floor reaches Ask. A work request
+whose keyword evidence ties between agents (under the saved
+Ask less / Balanced / Ask more preset, carried on the job as
+"router_ask_preset") comes back as a clarifying question naming the
+candidate agents, and no draft is queued for a guessed agent.
+Implicit signals are the exception, as before: a statement of
+account trouble names its agent by signal category, so implicit
+drafting keeps working even when keywords tie or miss.
 """
 
 import re
@@ -148,19 +157,30 @@ class Handoff:
     confidence: str = "high"
     signals: list[str] = field(default_factory=list)
     queued_item_id: str | None = None
+    # Router confidence floor (v0.20.10): when the keyword evidence
+    # ties, the handoff is a clarifying question, not a draft job.
+    # job["agent"] is None then, and nothing is queued.
+    needs_clarification: bool = False
+    clarification: str | None = None
+    candidates: list[str] = field(default_factory=list)
 
-def _router_for(llm) -> Router:
+def _router_for(llm, preset: str | None = None) -> Router:
     """The router with its LLM tie-breaker wired in, when a real
     model is available. The stub returns stub text, not a route,
-    so it never breaks ties (same rule as execute_job)."""
+    so it never breaks ties (same rule as execute_job). Under
+    Balanced/Ask more the confidence floor asks before the model
+    is consulted on a tie; the model still routes no-match
+    paraphrases under Balanced."""
     inner = llm.inner if isinstance(llm, GuardedLLM) else llm
     if llm is None or isinstance(inner, StubLLM):
-        return Router()
-    return Router(llm=llm)
+        return Router(ask_preset=preset)
+    return Router(llm=llm, ask_preset=preset)
 
 
 def _suggested_agent(job_data: dict) -> str | None:
-    router = Router()
+    router = Router(
+        ask_preset=job_data.get("router_ask_preset") if job_data else None
+    )
     route_result = router.route(job_data)
     return route_result.agent if route_result and route_result.agent else None
 
@@ -372,10 +392,34 @@ def handoff_to_draft(
     route_job = dict(base_job)
     if account_val:
         route_job["account"] = account_val
-    route = _router_for(llm).route(route_job)
+    # An explicit agent in the job is the user's answer already;
+    # otherwise the saved preset (carried on the job by the caller)
+    # decides how readily the router asks instead of guessing.
+    route = _router_for(
+        llm, preset=base_job.get("router_ask_preset")
+    ).route(route_job)
 
     agent = route.agent if route and route.agent else None
     reason = ""
+    needs_clarification = bool(
+        getattr(route, "needs_clarification", False)
+    )
+    if needs_clarification and signals:
+        # Implicit work bypasses the floor: the signal category
+        # names the agent (champion departure, renewal window,
+        # silence, risk), which is stronger evidence than the tied
+        # keywords. Drafting still lands only in the approval
+        # queue. Without signals, the clarification stands below.
+        hint = dict(_SIGNAL_AGENTS)
+        for category in signals:
+            if category in hint:
+                agent = hint[category]
+                needs_clarification = False
+                reason = (
+                    "Implicit %s signal; routed to %s."
+                    % (", ".join(signals), agent)
+                )
+                break
     if agent and route.confidence != "high" and signals:
         # Implicit work: the signal category names the agent. A
         # medium keyword route is one stray keyword ("champion"
@@ -391,7 +435,14 @@ def handoff_to_draft(
                     % (", ".join(signals), agent)
                 )
                 break
-    if not agent:
+    if needs_clarification:
+        # The floor stopped routing: no agent, no draft job to
+        # queue, just the question and its candidates. Falling
+        # back to the briefer here would be exactly the guess the
+        # floor exists to prevent.
+        agent = None
+        reason = route.clarification or route.reason
+    elif not agent:
         agent = "briefer"
         reason = "No agent matched; draft as a briefer job."
     elif not reason:
@@ -419,8 +470,17 @@ def handoff_to_draft(
     elif signals and not account_val:
         job_dict["needs_account"] = True
         reason += " No account resolved; name the account to draft."
+    if needs_clarification:
+        job_dict["needs_clarification"] = True
+        job_dict["candidates"] = list(route.candidates)
     return Handoff(
-        job=job_dict, reason=reason, confidence=confidence, signals=signals
+        job=job_dict,
+        reason=reason,
+        confidence=confidence,
+        signals=signals,
+        needs_clarification=needs_clarification,
+        clarification=route.clarification if needs_clarification else None,
+        candidates=list(route.candidates) if needs_clarification else [],
     )
 
 
@@ -433,7 +493,11 @@ def _queue_implicit_draft(
     the handoff unqueued with the reason saying so; the ask path
     degrades, it does not crash."""
     approvals_file = handoff.job.get("approvals_file")
-    if not approvals_file or handoff.job.get("needs_account"):
+    if (
+        not approvals_file
+        or handoff.job.get("needs_account")
+        or handoff.needs_clarification
+    ):
         return handoff
     try:
         from .agents import AGENTS
@@ -453,6 +517,7 @@ def _queue_implicit_draft(
             writes=draft.writes,
             empty=not draft.text.strip(),
             citations=draft.citations,
+            unknowns=getattr(draft, "unknowns", []),
         )
         handoff.queued_item_id = item.id
         handoff.reason += (

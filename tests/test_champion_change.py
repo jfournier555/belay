@@ -685,7 +685,14 @@ class TestChampionChangeEndToEnd(unittest.TestCase):
         self.assertEqual(draft.agent, "champion-change")
         self.assertIn("Champion: none on record", draft.text)
         self.assertIn("No departure to check", draft.text)
-        self.assertTrue(draft.proof_passed)
+        # v0.20.10: no champion on record is a missing required
+        # input, so it surfaces as an unknown question and flags
+        # the proof checklist instead of passing silently.
+        self.assertIn("Unknown: Champion identity", draft.text)
+        self.assertEqual(
+            [u["label"] for u in draft.unknowns], ["Champion identity"]
+        )
+        self.assertFalse(draft.proof_passed)
 
     def test_named_owner_is_not_a_customer_champion(self):
         agent = AGENTS["champion-change"]

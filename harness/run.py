@@ -342,7 +342,9 @@ def execute_job(config: Config, job: dict):
     The one execution path for a manual `run` and for scheduled runs:
     both draft into the approval queue only, nothing executes here.
     Returns (item, draft, agent, route). Raises ValueError when routing
-    fails and NotImplementedError when the agent is not implemented.
+    fails, ClarificationNeeded (a ValueError carrying the question)
+    when the router confidence floor asks instead of guessing an
+    agent, and NotImplementedError when the agent is not implemented.
     `job` must name the agent (or free text the router can route) and
     the account; memory_file and approvals_file default from the config
     when the job does not carry them. For salesforce-updater, the job's
@@ -362,9 +364,16 @@ def execute_job(config: Config, job: dict):
         # a key provider); a stub would return stub text, not a route.
         llm=llm if not isinstance(llm.inner, StubLLM) else None,
         router_model=config.effective_router_model,
+        # The saved Ask less / Balanced / Ask more preset: a job
+        # carrying its own router_ask_preset overrides it in route().
+        ask_preset=getattr(config, "router_ask_preset", None),
     )
     with agent_context("router"):
         route = router.route(job)
+    if route.needs_clarification:
+        from harness.router import ClarificationNeeded
+
+        raise ClarificationNeeded(route)
     if route.error:
         raise ValueError(route.error)
     agent = AGENTS[route.agent]
@@ -450,6 +459,7 @@ def execute_job(config: Config, job: dict):
         writes=draft.writes,
         empty=empty,
         citations=draft.citations,
+        unknowns=getattr(draft, "unknowns", []),
     )
     if empty:
         logging.getLogger(__name__).warning(
@@ -533,6 +543,25 @@ def cmd_run(args: argparse.Namespace) -> int:
     try:
         item, draft, agent, route = execute_job(config, job)
     except ValueError as exc:
+        if getattr(exc, "route", None) is not None and getattr(
+            exc.route, "needs_clarification", False
+        ):
+            # The confidence floor asked instead of guessing: the
+            # question is the result, no draft was queued. Exit 2
+            # (needs input), distinct from a routing failure.
+            print(exc.route.clarification)
+            print(
+                "No draft queued. Re-run naming the agent, e.g. "
+                "`belay run --agent %s --account %s`, or change the "
+                "routing preset in Settings."
+                % (
+                    exc.route.candidates[0]
+                    if exc.route.candidates
+                    else "briefer",
+                    args.account or '"Acme Corp"',
+                )
+            )
+            return 2
         print("Routing failed: %s" % exc, file=sys.stderr)
         return 1
     except NotImplementedError as exc:
@@ -1275,6 +1304,11 @@ def cmd_ask(args: argparse.Namespace) -> int:
     # Implicit work signals queue a draft for approval (v0.20.7);
     # the queue path travels with the job so ask can land it there.
     job.setdefault("approvals_file", config.approvals_file)
+    # The saved routing preset travels with the job, so a tied
+    # work request asks a clarifying question under Balanced.
+    job.setdefault(
+        "router_ask_preset", getattr(config, "router_ask_preset", None)
+    )
     kind, result = ask(args.question, registry, llm, budget, job, squad=getattr(args, "squad", False))
     if kind == "question":
         print(result.text)
@@ -1290,6 +1324,10 @@ def cmd_ask(args: argparse.Namespace) -> int:
                 % (result.agent, result.agent)
             )
         return 0
+    if getattr(result, "needs_clarification", False):
+        print(result.clarification or result.reason)
+        print("No draft queued; name the agent or rephrase the request.")
+        return 2
     print("Work request: %s" % result.reason)
     if getattr(result, "queued_item_id", None):
         print("Queued: %s (pending approval; nothing sent)" % result.queued_item_id)
@@ -1387,6 +1425,22 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         else:
             print("Doctor found no problems.")
     return 1 if report["failures"] else 0
+
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    """Golden-case evals (v0.20.10): the five core agents against
+    the demo book, deterministic checks only, stub model. Exit
+    code is 1 when any case fails, 0 otherwise. This proves the
+    harness plumbing (gather, citations, unknowns, approval
+    gate); it does not grade a real model's prose."""
+    from harness.evals import format_eval_report, run_evals
+
+    report = run_evals(agent=args.agent)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_eval_report(report))
+    return 0 if report["passed"] == report["total"] else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1544,6 +1598,13 @@ def build_parser() -> argparse.ArgumentParser:
     doctor_p.add_argument("--json", action="store_true", help="Print the report as JSON.")
     doctor_p.add_argument("--stub", action="store_true", help="Report stub-mode state (no live probes).")
     doctor_p.set_defaults(func=cmd_doctor)
+    eval_p = sub.add_parser(
+        "eval",
+        help="Run the golden-case evals for the core agents (deterministic, demo book). Exit code reflects failures.",
+    )
+    eval_p.add_argument("--agent", help="Only this core agent's cases.")
+    eval_p.add_argument("--json", action="store_true", help="Print the report as JSON.")
+    eval_p.set_defaults(func=cmd_eval)
     return parser
 
 

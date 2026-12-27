@@ -35,6 +35,11 @@
   header h1 span { color: var(--blue); }
   header .tagline { color: var(--muted); font-size: 13px; }
   header .version { color: var(--muted); font-size: 12px; }
+  header .llm-status { color: var(--muted); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+  .llm-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--amber); display: inline-block; flex: none; }
+  .llm-dot.green { background: var(--green); }
+  .llm-dot.red { background: var(--red); }
+  .llm-dot.amber { background: var(--amber); }
   nav {
     padding: 0 24px; border-bottom: 1px solid var(--line);
     display: flex; gap: 4px; flex-wrap: wrap;
@@ -235,6 +240,7 @@
   <h1><img src="/belay-icon.png" alt="" style="height: 26px; width: 26px; vertical-align: -5px; margin-right: 6px;">Belay <span>dashboard</span></h1>
   <div class="tagline">Everything is a draft until I say send.</div>
   <div class="version" id="version"></div>
+  <div class="llm-status" id="llm-ready" title="Checking the configured model..."><span class="llm-dot amber" id="llm-dot"></span><span id="llm-model-label">model: checking...</span></div>
   <button class="small" id="tour-btn">Take a Tour</button>
 </header>
 <nav id="nav">
@@ -426,6 +432,19 @@
       <div class="note" id="llm-status"></div>
     </div>
     <div class="card">
+      <h2>Routing: when Belay asks instead of guessing</h2>
+      <div class="note">When a request could belong to two agents, Belay can ask a clarifying question instead of guessing which job you mean. Clear requests always route at once, and a statement of account trouble (a renewal window, a champion departure) still drafts into the approval queue.</div>
+      <form class="inline" id="router-form">
+        <label>Ask
+          <select name="ask_preset" id="router-preset"></select>
+        </label>
+        <button type="submit" class="approve">Save routing</button>
+      </form>
+      <div class="note" id="router-preset-note"></div>
+      <div class="form-error" id="router-error"></div>
+      <div class="note" id="router-status"></div>
+    </div>
+    <div class="card">
       <h2>Connectors</h2>
       <div class="note">Add or change a connector's credentials. Secrets are stored to .env and shown masked, never in full. Leave a field blank to keep its current value.</div>
       <div id="connectors"></div>
@@ -547,21 +566,44 @@ async function loadState() {
   const state = await res.json();
   render(state);
 }
+async function loadLlmStatus() {
+  // The header ready indicator: a light probe of the configured
+  // model (no generation call), refreshed on its own poll so a
+  // model going down shows up without waiting for the state poll.
+  // Green ready, red down, amber unknown or stub.
+  var dot = document.getElementById("llm-dot");
+  var label = document.getElementById("llm-model-label");
+  var wrap = document.getElementById("llm-ready");
+  if (!dot || !label) return;
+  try {
+    const res = await fetch("/api/llm-status");
+    const st = await res.json();
+    dot.className = "llm-dot " + (st.dot || "amber");
+    var name = st.status === "stub"
+      ? "stub (sample drafts)"
+      : (st.provider_label || "") + (st.model ? " " + st.model : "");
+    var word = st.status === "ready" ? "ready"
+      : st.status === "down" ? "down"
+      : st.status === "stub" ? "stub" : "unknown";
+    label.textContent = name + " · " + word;
+    if (wrap) wrap.title = st.detail || "";
+  } catch (e) {
+    dot.className = "llm-dot amber";
+    label.textContent = "model: unknown";
+    if (wrap) wrap.title = "Could not check the configured model.";
+  }
+}
 function statCard(label, num, hint, warn) {
   return '<div class="stat"><div class="num' + (warn ? " warn" : "") + '">' + esc(num) + '</div>' +
     '<div class="label">' + esc(label) + '</div>' +
     '<div class="hint">' + esc(hint) + '</div></div>';
 }
 function render(state) {
-  var llmLabel = "";
-  if (!state.stub_mode && state.llm) {
-    llmLabel =
-      " · " +
-      state.llm.provider_label +
-      (state.llm.model ? " " + state.llm.model : "");
-  }
+  // The model name lives in the ready indicator next to the
+  // version (dot + model, polled from /api/llm-status); the
+  // version line keeps only the stub-mode marker.
   document.getElementById("version").textContent =
-    "v" + state.version + (state.stub_mode ? " · stub mode" : llmLabel);
+    "v" + state.version + (state.stub_mode ? " · stub mode" : "");
   lastState = state;
   renderFirstRun(state);
   renderSelfCheck(state);
@@ -1030,15 +1072,28 @@ function queueItemHtml(item) {
     ? '<div class="form-error">Empty draft: the model returned nothing after 2 retries. ' +
       'Re-run the job or check the LLM.</div>'
     : "";
+  // v0.20.10: missing required inputs ride on the item as
+  // unknown questions. The pill and the list show them above the
+  // draft, so a gap is visible before the prose, not buried in it.
+  var unknowns = item.unknowns || [];
+  var unknownBadge = unknowns.length
+    ? ' <span class="pill stub">UNKNOWN x' + unknowns.length + '</span>' : "";
+  var unknownsHtml = unknowns.length
+    ? '<div class="proof">Unknowns: required inputs not gathered:<ul>' +
+      unknowns.map(function (u) {
+        return '<li><b>Unknown: ' + esc(u.label || "required input") +
+          '.</b> ' + esc(u.question || "") + '</li>';
+      }).join("") + '</ul></div>'
+    : "";
   var stubContext = item.stub_context
     ? '<details class="stub-context"><summary>Full context (debug)</summary>' +
       '<div class="draft">' + esc(item.stub_context) + '</div></details>'
     : "";
   return '<div class="queue-item' + (actionable ? "" : " decided") + '" data-item="' + esc(item.id) + '">' +
-    '<div class="head"><span><span class="agent-name">' + esc(item.agent) + '</span>' + stubBadge + emptyBadge +
+    '<div class="head"><span><span class="agent-name">' + esc(item.agent) + '</span>' + stubBadge + emptyBadge + unknownBadge +
     ' <span class="account">' + esc(item.account || "") + '</span></span>' +
     '<span class="when">' + esc(item.created_at) + ' · ' + esc(item.status) + '</span></div>' +
-    proofHtml(item) + emptyWarning +
+    proofHtml(item) + unknownsHtml + emptyWarning +
     '<div class="draft">' + citedHtml(item.draft, item.citations) + '</div>' +
     stubContext +
     '<div class="edit-slot"></div>' +
@@ -1317,6 +1372,11 @@ document.getElementById("prompt-form").addEventListener("submit", async function
       document.querySelector('#nav button[data-view="queue"]').click();
     });
     input.value = "";
+  } else if (res.kind === "needs_clarification") {
+    // The request ties between agents: ask which job, in place.
+    // No draft was queued for a guessed agent.
+    errEl.textContent = res.message;
+    resEl.textContent = "No draft queued. Name the agent or rephrase the request.";
   } else if (res.kind === "answer") {
     // A cross-account question, answered from the queue and memory
     // data, with no new draft. The links go to the drafts the
@@ -1362,7 +1422,10 @@ document.getElementById("ask-form").addEventListener("submit", async function (e
           squad: document.getElementById("ask-squad").checked }) });
   } catch (e) { errEl.textContent = e.message; btn.disabled = false; resEl.textContent = ""; return; }
   btn.disabled = false;
-  if (res.kind === "answer") {
+  if (res.kind === "needs_clarification") {
+    resEl.innerHTML = esc(res.message || "Which job do you mean?") +
+      '<div class="note">No draft queued. Name the agent or rephrase the request.</div>';
+  } else if (res.kind === "answer") {
     var links = (res.links || []).map(function (l) {
       return '<a href="' + esc(safeUrl(l.url)) + '" target="_blank" rel="noopener">' + esc(l.label) + '</a>';
     }).join(" ");
@@ -1445,7 +1508,27 @@ async function loadSettings() {
   document.getElementById("llm-token-budget").value =
     state.llm.token_budget_per_job == null ? "" : state.llm.token_budget_per_job;
   syncLlmForm();
+  var presetSelect = document.getElementById("router-preset");
+  if (presetSelect && state.router) {
+    if (!presetSelect.options.length) {
+      state.router.presets.forEach(function (p) {
+        var opt = document.createElement("option");
+        opt.value = p.key; opt.textContent = p.label;
+        opt.dataset.description = p.description || "";
+        presetSelect.appendChild(opt);
+      });
+    }
+    presetSelect.value = state.router.ask_preset;
+    syncRouterNote();
+  }
   renderConnectors(state);
+}
+function syncRouterNote() {
+  var presetSelect = document.getElementById("router-preset");
+  var note = document.getElementById("router-preset-note");
+  if (!presetSelect || !note) return;
+  var opt = presetSelect.options[presetSelect.selectedIndex];
+  note.textContent = opt ? (opt.dataset.description || "") : "";
 }
 function syncLlmForm() {
   var provider = document.getElementById("llm-provider").value;
@@ -1530,6 +1613,20 @@ document.getElementById("llm-form").addEventListener("submit", async function (e
   form.api_key.value = "";
   loadSettings();
   loadState();
+});
+document.getElementById("router-preset").addEventListener("change", syncRouterNote);
+document.getElementById("router-form").addEventListener("submit", async function (ev) {
+  ev.preventDefault();
+  var errEl = document.getElementById("router-error");
+  var statusEl = document.getElementById("router-status");
+  errEl.textContent = "";
+  statusEl.textContent = "";
+  try {
+    var res = await api("/api/setup/router",
+      { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ask_preset: document.getElementById("router-preset").value }) });
+  } catch (e) { errEl.textContent = e.message; return; }
+  statusEl.textContent = "Saved: " + res.label + ". It applies to the next request.";
 });
 document.querySelector('#nav button[data-view="settings"]').addEventListener("click", function () {
   if (!setupLoaded) loadSettings();
@@ -1751,6 +1848,8 @@ function maybeAutoTour() {
 }
 loadState();
 setInterval(loadState, 30000);
+loadLlmStatus();
+setInterval(loadLlmStatus, 15000);
 </script>
 </body>
 </html>

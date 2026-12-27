@@ -55,10 +55,22 @@ from .book import (
     assess_risk,
     filter_booked_calls,
 )
-from .config import Config
+from .config import (
+    OLLAMA_BASE_URL,
+    OLLAMA_DEFAULT_MODEL,
+    OPENAI_DEFAULT_MODEL,
+    Config,
+)
 from .escalations import EscalationStore
 from .launcher import bundled_icon_path
-from .llm import STUB_CONTEXT_MARKER, StubLLM
+from .llm import (
+    STUB_CONTEXT_MARKER,
+    StubLLM,
+    _model_pulled,
+    is_ollama_base_url,
+    ollama_models,
+    ollama_reachable,
+)
 from .mcp_client import MCPClient, MCPServerStore
 from .memory import AccountMemory
 from .paths import cli_invocation
@@ -310,6 +322,147 @@ def _token_ledger_summary(config: Config) -> dict:
                 "estimated_calls": 0}
 
 
+def llm_readiness(
+    config: Config,
+    reachable_fn=None,
+    models_fn=None,
+) -> dict:
+    """The header LLM ready indicator (v0.20.10): is the model
+    Belay would draft with actually ready, checked lightly.
+
+    Mirrors the get_llm resolution chain (harness/llm.py) without
+    ever making a generation call:
+    - stub mode: amber, labeled stub. Drafts will be sample text.
+    - an explicitly configured hosted provider (non-Ollama base
+      URL plus an API key): green "configured". Honest limit:
+      configured is not live-verified; probing a hosted provider
+      on a poll would spend requests to prove what the next draft
+      will prove anyway, so the indicator says configured, not
+      verified.
+    - otherwise Ollama: a models-list probe (the same
+      ollama_reachable / ollama_models the wizard status uses).
+      Reachable with the configured model pulled is green;
+      reachable with the model missing, or unreachable with no
+      fallback key, is red (drafts fall back to the stub);
+      reachable but the model list did not answer is amber
+      unknown, never a green check the probe cannot support.
+    - a configured API key with Ollama down or its model missing
+      is the legacy hosted fallback get_llm would use, so it
+      reads green with that provider/model named, and the detail
+      says Ollama is not the one answering.
+
+    `reachable_fn` / `models_fn` are injectable for tests; the
+    live defaults are the llm.py probes with their short
+    reachability timeout. Returns {status: ready|down|unknown|
+    stub, dot: green|red|amber, provider, provider_label, model,
+    detail}. No secret ever leaves here: only whether a key is
+    configured, never its value."""
+    reachable_fn = reachable_fn or ollama_reachable
+    models_fn = models_fn or ollama_models
+    provider = detect_provider(config)
+    label = provider_display_name(provider)
+    model = config.llm_model
+
+    def result(status, dot, provider_key, provider_label, model_name, detail):
+        return {
+            "status": status,
+            "dot": dot,
+            "provider": provider_key,
+            "provider_label": provider_label,
+            "model": model_name,
+            "detail": detail,
+        }
+
+    if config.stub_mode:
+        return result(
+            "stub",
+            "amber",
+            "stub",
+            "Stub",
+            "stub",
+            "Stub LLM: sample drafts, no real model. Turn stub "
+            "mode off and configure a model in Settings.",
+        )
+    base = (config.llm_base_url or "").rstrip("/")
+    if base and not is_ollama_base_url(base) and config.llm_api_key:
+        return result(
+            "ready",
+            "green",
+            provider,
+            label,
+            model,
+            "%s is configured with an API key. Configured, not "
+            "live-verified: no generation call is made to check."
+            % label,
+        )
+    probe_url = base if is_ollama_base_url(base) else OLLAMA_BASE_URL
+    api_base = (
+        probe_url[: -len("/v1")] if probe_url.endswith("/v1") else probe_url
+    )
+    fallback_model = (
+        model if model != OLLAMA_DEFAULT_MODEL else OPENAI_DEFAULT_MODEL
+    )
+
+    def hosted_fallback(ollama_detail: str) -> dict:
+        return result(
+            "ready",
+            "green",
+            "openai",
+            provider_display_name("openai"),
+            fallback_model,
+            "%s A hosted provider is configured, so drafts use "
+            "it instead." % ollama_detail,
+        )
+
+    if not reachable_fn(probe_url):
+        if config.llm_api_key:
+            return hosted_fallback("Ollama is not reachable.")
+        return result(
+            "down",
+            "red",
+            "ollama",
+            "Ollama",
+            model,
+            "Ollama is not reachable, so drafts fall back to the "
+            "stub. Start Ollama or configure a hosted provider "
+            "in Settings.",
+        )
+    models = models_fn(api_base)
+    if models is None:
+        return result(
+            "unknown",
+            "amber",
+            "ollama",
+            "Ollama",
+            model,
+            "Ollama answered, but its model list did not, so "
+            "whether %s is pulled is unknown." % model,
+        )
+    if _model_pulled(models, model):
+        return result(
+            "ready",
+            "green",
+            "ollama",
+            "Ollama",
+            model,
+            "Ollama is reachable and %s is pulled." % model,
+        )
+    if config.llm_api_key:
+        return hosted_fallback(
+            "Ollama is reachable but %s is not pulled." % model
+        )
+    return result(
+        "down",
+        "red",
+        "ollama",
+        "Ollama",
+        model,
+        "Ollama is reachable but %s is not pulled, so drafts "
+        "fall back to the stub. Pull it with `ollama pull %s` "
+        "or pick a pulled model in Settings." % (model, model),
+    )
+
+
 def _split_stub_draft(draft: str) -> tuple[str, str | None]:
     """Split a stub draft into its summary body and the full gathered
     context behind the debug marker. Non-stub drafts pass through
@@ -347,6 +500,9 @@ def _queue_item_dict(item) -> dict:
         "links": item.links or [],
         "citations": getattr(item, "citations", None) or [],
         "proof": item.proof or [],
+        # Missing required inputs as unknown questions (v0.20.10),
+        # structured so the queue can flag them next to the draft.
+        "unknowns": getattr(item, "unknowns", None) or [],
         "status": item.status,
         "created_at": item.created_at,
         "decided_at": item.decided_at,
@@ -1738,6 +1894,15 @@ def create_app(
             )
         )
 
+    @app.get("/api/llm-status")
+    def get_llm_status() -> JSONResponse:
+        # Header LLM ready indicator (v0.20.10): a light probe of
+        # the configured model, polled by the page. Ollama gets a
+        # models-list check (the wizard status code path), a
+        # hosted provider reads configured, stub mode reads stub.
+        # No generation call is ever made here.
+        return JSONResponse(llm_readiness(cfg))
+
     @app.get("/api/setup")
     def get_setup() -> JSONResponse:
         # Settings view (v1.16.0): the LLM choice and connector
@@ -1780,6 +1945,32 @@ def create_app(
                 )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        # Keep the long-lived config in step with the save, so the
+        # header indicator and the ask/prompt paths use the new
+        # model without a dashboard restart.
+        fresh = _reload_config(cfg)
+        cfg.llm_base_url = fresh.llm_base_url
+        cfg.llm_api_key = fresh.llm_api_key
+        cfg.llm_model = fresh.llm_model
+        cfg.token_budget_per_job = fresh.token_budget_per_job
+        return JSONResponse(result)
+
+    @app.post("/api/setup/router")
+    def set_setup_router(body: dict) -> JSONResponse:
+        # Apply the router confidence-floor preset from Settings
+        # (Ask less / Balanced / Ask more): validate, write .env,
+        # and update the live config so the next prompt/ask uses
+        # it without a restart. The raw thresholds never reach
+        # the page; only the preset name does.
+        from harness.setup import _reload_config, apply_router_preset
+
+        try:
+            result = apply_router_preset(
+                _reload_config(cfg), body.get("ask_preset")
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        cfg.router_ask_preset = result["ask_preset"]
         return JSONResponse(result)
 
     @app.post("/api/setup/connectors")
@@ -1900,6 +2091,15 @@ def create_app(
                     "item_ids": result["item_ids"],
                 }
             )
+        if result["kind"] == "needs_clarification":
+            return JSONResponse(
+                {
+                    "kind": "needs_clarification",
+                    "message": result["message"],
+                    "candidates": result.get("candidates", []),
+                    "account": result.get("account", ""),
+                }
+            )
         return JSONResponse(
             {
                 "kind": "needs_account",
@@ -1933,6 +2133,11 @@ def create_app(
             "memory_file": cfg.memory_file,
             # Implicit work signals queue a pending draft (v0.20.7).
             "approvals_file": cfg.approvals_file,
+            # The saved routing preset: a tied work request asks a
+            # clarifying question under Balanced (v0.20.10).
+            "router_ask_preset": getattr(
+                cfg, "router_ask_preset", None
+            ),
         }
         if account:
             job["account"] = account
@@ -1958,6 +2163,18 @@ def create_app(
                     "agent": result.agent,
                     "confidence": result.confidence,
                     "squad": squad,
+                }
+            )
+        if getattr(result, "needs_clarification", False):
+            return JSONResponse(
+                {
+                    "kind": "needs_clarification",
+                    "message": result.clarification or result.reason,
+                    "candidates": getattr(result, "candidates", []),
+                    "job": result.job,
+                    "confidence": getattr(result, "confidence", "low"),
+                    "signals": getattr(result, "signals", []),
+                    "queued_item_id": None,
                 }
             )
         return JSONResponse(

@@ -278,9 +278,10 @@ class TestAgents(unittest.TestCase):
         self.assertIn("outcome", draft.text)
         self.assertIn("adoption", draft.text)
         self.assertIn("next quarter", draft.text)
-        # The proof checklist passes end to end in stub mode.
+        # The proof checklist passes end to end in stub mode
+        # (5 checklist items + citations + required inputs).
         self.assertTrue(draft.proof_passed)
-        self.assertEqual(len(draft.proof), 6)
+        self.assertEqual(len(draft.proof), 7)
 
     def test_qbr_keyword_routes(self):
         router = Router(agents=AGENTS, llm=None)
@@ -462,13 +463,15 @@ class TestProofChecklist(unittest.TestCase):
             self.budget,
         )
         self.assertTrue(draft.proof_passed)
-        self.assertEqual(len(draft.proof), 8)
+        # 7 checklist items + citations + required inputs.
+        self.assertEqual(len(draft.proof), 9)
         self.assertTrue(all(p["passed"] for p in draft.proof))
 
     def test_proof_flags_missing_sources_when_budget_skips_tools(self):
         # Stub tool costs: account 58, opportunities 96, cases 90,
         # slack 153. A budget of 100 lets only the account call through,
-        # so the renewal desk proof fails exactly the four source items.
+        # so the renewal desk proof fails the four source items plus
+        # the required-inputs item (v0.20.10).
         agent = AGENTS["renewal-desk"]
         draft = agent.run(
             {"account": "Acme Corp"},
@@ -479,12 +482,15 @@ class TestProofChecklist(unittest.TestCase):
         self.assertEqual(draft.sources, ["salesforce_get_account"])
         self.assertFalse(draft.proof_passed)
         failed = [p for p in draft.proof if not p["passed"]]
-        self.assertEqual(len(failed), 4)
+        self.assertEqual(len(failed), 5)
         labels = [p["label"] for p in failed]
         self.assertIn("Names the open renewal opportunity", labels)
         self.assertIn("Names open support cases", labels)
         self.assertIn("Cites email threads", labels)
         self.assertIn("Cites open engineering issues", labels)
+        self.assertIn(
+            "Required inputs gathered or asked as unknowns", labels
+        )
 
     def test_proof_failure_does_not_block_the_draft(self):
         # A failed proof item is a flag for the human reviewer, never a
@@ -517,7 +523,7 @@ class TestProofChecklist(unittest.TestCase):
             # the reviewer sees it when they open the item.
             reloaded = ApprovalQueue(tmp.name).get(item.id)
             self.assertIsNotNone(reloaded)
-            self.assertEqual(len(reloaded.proof), 8)
+            self.assertEqual(len(reloaded.proof), 9)
             self.assertFalse(
                 all(p["passed"] for p in reloaded.proof)
             )

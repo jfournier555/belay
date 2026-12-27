@@ -82,6 +82,12 @@ from harness.llm import (
 )
 from harness.memory import AccountMemory
 from harness.paths import cli_invocation
+from harness.router import (
+    ASK_PRESET_DESCRIPTIONS,
+    ASK_PRESET_LABELS,
+    ASK_PRESETS,
+    normalize_ask_preset,
+)
 from harness.scheduler import ScheduleStore
 
 DEMO_ACCOUNT = "Acme Corp"
@@ -1386,6 +1392,23 @@ def setup_state(config: Config) -> dict:
             }
             for key in PROVIDER_ORDER
         ],
+        # Router confidence-floor preset: the saved choice plus the
+        # preset names and plain-language descriptions. The raw
+        # thresholds behind the presets stay in harness/router.py;
+        # they are never sent to the UI.
+        "router": {
+            "ask_preset": normalize_ask_preset(
+                getattr(config, "router_ask_preset", None)
+            ),
+            "presets": [
+                {
+                    "key": key,
+                    "label": ASK_PRESET_LABELS[key],
+                    "description": ASK_PRESET_DESCRIPTIONS[key],
+                }
+                for key in ASK_PRESETS
+            ],
+        },
         "connectors": connectors,
     }
 
@@ -1393,10 +1416,14 @@ def setup_state(config: Config) -> dict:
 def _reload_config(config: Config) -> Config:
     """Reload the config from .env after a write, keeping the
     caller's store paths: .env never carries store paths, so the
-    reloaded config would otherwise lose a temp dir's paths."""
+    reloaded config would otherwise lose a temp dir's paths.
+    override=True: this reload exists so a dashboard save shows up
+    immediately, and without it a second save in the same process
+    would keep reading the first save's values from the process
+    environment."""
     from dotenv import load_dotenv
 
-    load_dotenv(config.env_path)
+    load_dotenv(config.env_path, override=True)
     reloaded = Config.from_env()
     return replace(
         reloaded,
@@ -1490,6 +1517,29 @@ def apply_token_budget(config: Config, value) -> dict:
         "effective_token_budget": new_config.effective_token_budget,
         "unlimited": new_config.effective_token_budget is None,
     }
+
+
+def apply_router_preset(config: Config, value) -> dict:
+    """Save the router confidence-floor preset from the dashboard:
+    validate against the preset names, write
+    BELAY_ROUTER_ASK_PRESET to .env, reload. An unknown preset is
+    a ValueError with nothing written, never a silent fall-back:
+    the user picked something, and saving a different preset than
+    the one picked would be a quiet lie. (A hand-edited .env with
+    a bad value still loads as balanced; see config.) Returns the
+    saved preset and its label."""
+    preset = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if preset not in ASK_PRESETS:
+        raise ValueError(
+            "Unknown routing preset: %r. Pick Ask less, Balanced, "
+            "or Ask more." % (value,)
+        )
+    write_env_values(
+        config.env_path, {"BELAY_ROUTER_ASK_PRESET": preset}
+    )
+    new_config = _reload_config(config)
+    saved = normalize_ask_preset(new_config.router_ask_preset)
+    return {"ask_preset": saved, "label": ASK_PRESET_LABELS[saved]}
 
 
 def apply_connector_values(config: Config, values: dict) -> dict:

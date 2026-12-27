@@ -144,6 +144,15 @@ Environment variables:
                              estimated). Default: usage.json with the
                              other stores. HARNESS_USAGE_FILE is
                              accepted as an alias.
+    BELAY_ROUTER_ASK_PRESET  How readily the router asks a clarifying
+                             question instead of guessing an agent
+                             when keyword evidence is contested:
+                             ask_less, balanced (default), or
+                             ask_more. Set from Settings; the raw
+                             thresholds behind the presets live in
+                             harness/router.py and are not shown in
+                             the UI. An unrecognized value is
+                             balanced, never ask_less.
 
 Book-schema mapping (v0.20.5, schema-agnostic portfolio views):
     Belay defines its own canonical Book model and each deployment
@@ -254,6 +263,16 @@ def _privacy_overrides_from_env() -> dict[str, str]:
     }
 
 
+def _router_ask_preset_from_env() -> str:
+    """BELAY_ROUTER_ASK_PRESET normalized; missing or invalid is
+    balanced. The import is local: router.py imports the agents,
+    which import llm.py, which imports this module, so a top-level
+    import would be circular (same pattern as the privacy mode)."""
+    from harness.router import normalize_ask_preset
+
+    return normalize_ask_preset(os.environ.get("BELAY_ROUTER_ASK_PRESET"))
+
+
 def _parse_renewal_types(raw: str | None) -> list[str]:
     """Parse HARNESS_BOOK_RENEWAL_TYPES: comma-separated Opportunity
     Type values that count as renewals. Blanks are stripped; an
@@ -323,6 +342,10 @@ class Config:
     privacy_mode_by_agent: dict[str, str] = field(default_factory=dict)
     # Token ledger file (harness/usage_logger.py).
     usage_file: str = "usage.json"
+    # Router confidence-floor preset (harness/router.py):
+    # ask_less | balanced | ask_more, normalized at load and at
+    # route time, so an invalid value is balanced.
+    router_ask_preset: str = "balanced"
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -428,6 +451,7 @@ class Config:
                 or os.environ.get("HARNESS_USAGE_FILE")
                 or default_store_path("usage.json")
             ),
+            router_ask_preset=_router_ask_preset_from_env(),
         )
         warn_env_fallback()
         return config

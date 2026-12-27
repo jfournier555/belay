@@ -8,6 +8,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _compose_sources,
     _extract_account,
@@ -99,6 +100,40 @@ class RiskWatcherAgent(Agent):
             requires_links=True,
         ),
     ]
+    # Required-inputs contract (v0.20.10). Composition carries
+    # the opportunity picture and customer signals in the prior
+    # drafts, so "prior_agent_drafts" satisfies those two inputs
+    # on the composed path; the account record and fresh support
+    # records are always gathered directly.
+    required_sources = [
+        RequiredSource(
+            "Account record",
+            ("salesforce_get_account", "hubspot_get_company"),
+            "Which account record should this risk brief be based on?",
+        ),
+        RequiredSource(
+            "Open support records",
+            ("salesforce_list_cases", "zendesk_list_tickets"),
+            "What support records are open on this account?",
+        ),
+        RequiredSource(
+            "Renewal opportunity picture",
+            ("salesforce_list_opportunities", "prior_agent_drafts"),
+            "What is the renewal opportunity: amount, stage, and "
+            "close date?",
+        ),
+        RequiredSource(
+            "Recent customer signals",
+            (
+                "gmail_search_messages",
+                "gong_search_transcripts",
+                "zoom_search_transcripts",
+                "slack_search_messages",
+                "prior_agent_drafts",
+            ),
+            "What have the customer said recently that signals risk?",
+        ),
+    ]
 
     def run(self, job, registry, llm, budget):
         account = _extract_account(job)
@@ -187,6 +222,11 @@ class RiskWatcherAgent(Agent):
                 sources=sources,
                 links=links,
                 tokens_estimate=estimate_tokens(prompt) + estimate_tokens(text),
+                gathered_inputs=[
+                    key
+                    for key in ("prior_agent_drafts", "memory")
+                    if key in context
+                ],
             ),
             checklist=checklist,
         )

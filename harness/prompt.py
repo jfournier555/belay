@@ -131,6 +131,10 @@ def run_prompt(
       with a working "example", and "known_accounts" lists the
       accounts Belay knows. No draft is queued. The caller shows
       this in place instead of an error: asking is not refusing.
+    - "needs_clarification": the prompt names an account but ties
+      between agents under the router confidence floor; "message"
+      is the clarifying question and "candidates" the agents it
+      chooses between. No draft is queued for a guessed agent.
     """
     text = (text or "").strip()
     if not text:
@@ -172,7 +176,23 @@ def run_prompt(
             ),
         }
     job = {"text": text, "account": account}
-    item, _draft, agent, route = execute_job(config, job)
+    try:
+        item, _draft, agent, route = execute_job(config, job)
+    except ValueError as exc:
+        route = getattr(exc, "route", None)
+        if route is not None and getattr(
+            route, "needs_clarification", False
+        ):
+            # The router confidence floor: the prompt ties between
+            # agents, so ask which job instead of queueing a draft
+            # for a guessed agent.
+            return {
+                "kind": "needs_clarification",
+                "message": route.clarification or route.reason,
+                "candidates": list(route.candidates),
+                "account": account,
+            }
+        raise
     return {
         "kind": "draft",
         "item": item,
