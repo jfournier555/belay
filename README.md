@@ -1,6 +1,6 @@
 # Belay
 
-**A sales co-pilot.** Current version: **v0.20.9**, 28 agents, 10 connectors, 1570 tests, 1567 passing and 3 skipped pending workflow scope.
+**A sales co-pilot.** Current version: **v0.20.10**, 28 agents, 10 connectors, 1610 tests, 1607 passing and 3 skipped pending workflow scope.
 
 ![Belay: A sales co-pilot. You pilot, Belay drafts with sources, nothing leaves without approval. Red rock mountains at golden hour.](assets/belay-banner.jpg)
 
@@ -706,6 +706,23 @@ in-process connector tools.
   dry-run preview; only an approved write draft executes, exactly once
   per change, and rejected drafts never execute; stub writes simulate
   and change nothing.
+- Anti-shortcut checks (v0.20.10): an LLM ready indicator in the
+  dashboard header (dot plus model name, green ready, red down, amber
+  unknown or stub, light probe, no generation call); a router
+  confidence floor that asks a clarifying question when a request ties
+  between agents instead of guessing, with an Ask more / Balanced /
+  Ask less setting (Balanced default); a required-sources contract for
+  the five core agents, where a missing required input surfaces as an
+  unknown question in the draft, the proof checklist, and the approval
+  queue, never filler; and `belay eval`, 15 golden cases for the core
+  agents against the demo book plus routing calibration checks,
+  deterministic only, no LLM judge. Limits: the router floor is
+  keyword-margin based and crude, it stops tied guesses and does not
+  prove the chosen agent is right; the required-inputs check proves a
+  source was gathered, not that it was fresh or complete; evals run on
+  the stub model and prove harness plumbing, not real-model writing
+  quality; a hosted provider shows ready on configuration alone and is
+  not live-verified.
 - Proof checklist: every agent self-checks its draft against a "done"
   checklist before queueing, and every draft carries clickable deep
   links to the records it cites; failures are flagged in the draft
