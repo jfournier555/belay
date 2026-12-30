@@ -38,6 +38,7 @@ EXPECTED_SECTIONS = [
     "portfolio-views",
     "agents",
     "connectors",
+    "search-renewals-alerts-qbr-pdf",
 ]
 
 EXPECTED_CONNECTORS = {
@@ -125,7 +126,7 @@ class HelpRoutesTestCase(unittest.TestCase):
         res = self.client.get("/api/help")
         self.assertEqual(res.status_code, 200)
         agents = res.json()["agents"]
-        self.assertEqual(len(agents), 28)
+        self.assertEqual(len(agents), 29)
         self.assertEqual(
             sorted(a["name"] for a in agents), sorted(AGENTS)
         )

@@ -11,7 +11,7 @@ escalations) with stub content, so the dashboard shows a lived-in
 harness instead of empty views: ten fictional accounts across
 green/yellow/red (healthy, expansion-ready, champion departed,
 at-risk, renewals spread over about 30/60/90 days), drafts from
-all 28 agents at varying degrees of usage, and an approved
+all 29 agents at varying degrees of usage, and an approved
 portfolio-digest Monday brief as the centerpiece. The demo also
 installs the sample
 accounts CSV (connectors/csv/sample_accounts.csv, ten fictional
@@ -159,9 +159,9 @@ DEMO_FOLLOWUP_RUN = ("renewal-desk", DEMO_ACCOUNT)
 
 # Showcase drafts: every agent the core runs above do not cover,
 # plus extra drafts for the heavy-use agents, so the seeded queue
-# shows what all 28 agents do at varying degrees of usage. These
+# shows what all 29 agents do at varying degrees of usage. These
 # are seeded demo content, labeled as such in the draft, submitted
-# directly to the queue with no LLM call: covering 28 agents
+# directly to the queue with no LLM call: covering 29 agents
 # through the live path would make first-run seeding wait on
 # roughly 40 model calls. The core runs above still prove the
 # machine end to end on the real execution path. Each entry is
@@ -373,6 +373,14 @@ DEMO_SHOWCASE_DRAFTS = (
         "requested, sentiment cooling as adoption stalls. Top "
         "request: larger uploads. Quote bank updated for the "
         "next QBR.",
+    ),
+    (
+        "outbound-sequence", "Beacon Health", "pending",
+        "Outbound sequence, Beacon Health. Touch 1: expansion "
+        "reason, two more clinics already scoped. Touch 2: bump "
+        "with the QBR outcome. Touch 3: call Priya Nair. Touch 4: "
+        "breakup note. Stop on any reply. Nothing sends without "
+        "approval; each touch goes by hand.",
     ),
 )
 
@@ -1694,7 +1702,7 @@ def seed_demo(
     Health, and a portfolio-digest Monday brief over the whole
     book) through the real execution path, then seeds labeled
     showcase drafts (DEMO_SHOWCASE_DRAFTS, no LLM call) so all
-    28 agents appear at varying degrees of usage,
+    29 agents appear at varying degrees of usage,
     with the connector credentials cleared so they gather stub data
     even when the user has real accounts configured. The drafts use
     the default LLM chain: Ollama when it is reachable (real

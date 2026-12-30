@@ -65,7 +65,7 @@ class TestAgents(unittest.TestCase):
         self.budget = TokenBudget(8000)
 
     def test_twenty_three_agents_registered(self):
-        self.assertEqual(len(AGENTS), 28)
+        self.assertEqual(len(AGENTS), 29)
         implemented = [n for n, a in AGENTS.items() if a.implemented]
         self.assertEqual(
             sorted(implemented),
@@ -88,6 +88,7 @@ class TestAgents(unittest.TestCase):
                 "health-drop-diagnosis",
                 "inbox-triage",
                 "onboarding-guide",
+                "outbound-sequence",
                 "portfolio-digest",
                 "qbr-builder",
                 "renewal-desk",

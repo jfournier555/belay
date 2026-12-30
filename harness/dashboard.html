@@ -8,10 +8,10 @@
 <link rel="icon" href="/belay-icon.png" type="image/png">
 <style>
   :root {
-    --bg: #0b0c0e;
-    --panel: #14161a;
-    --panel-2: #1a1d22;
-    --line: #262a31;
+    --bg: #100e0c;
+    --panel: #1a1714;
+    --panel-2: #221e1a;
+    --line: #332c26;
     --text: #e6e9ee;
     --muted: #9aa3af;
     --blue: #5b9dff;
@@ -19,6 +19,8 @@
     --green: #4ade80;
     --red: #f87171;
     --amber: #fbbf24;
+    --warm: #f2a65a;
+    --warm-soft: #3a2a1c;
   }
   * { box-sizing: border-box; }
   body {
@@ -32,7 +34,7 @@
     flex-wrap: wrap; gap: 8px;
   }
   header h1 { margin: 0; font-size: 22px; letter-spacing: .02em; }
-  header h1 span { color: var(--blue); }
+  header h1 span { color: var(--warm); }
   header .tagline { color: var(--muted); font-size: 13px; }
   header .version { color: var(--muted); font-size: 12px; }
   header .llm-status { color: var(--muted); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
@@ -49,7 +51,7 @@
     background: transparent; border: none; border-bottom: 2px solid transparent;
     color: var(--muted); padding: 10px 12px; border-radius: 0; font-size: 13px;
   }
-  nav button.active { color: var(--text); border-bottom-color: var(--blue); font-weight: 600; }
+  nav button.active { color: var(--text); border-bottom-color: var(--warm); font-weight: 600; }
   nav button:hover { color: var(--text); }
   main { padding: 16px 24px 24px; max-width: 1400px; margin: 0 auto; }
   section.view { display: none; }
@@ -60,7 +62,7 @@
   }
   .stat {
     background: var(--panel); border: 1px solid var(--line);
-    border-radius: 8px; padding: 14px 16px;
+    border-radius: 14px; padding: 14px 16px;
   }
   .stat .num { font-size: 30px; font-weight: 700; color: var(--blue); line-height: 1.1; }
   .stat .num.warn { color: var(--amber); }
@@ -73,7 +75,7 @@
   }
   .card {
     background: var(--panel); border: 1px solid var(--line);
-    border-radius: 8px; padding: 14px 16px; margin-bottom: 12px;
+    border-radius: 14px; padding: 14px 16px; margin-bottom: 12px;
   }
   .card h2 {
     margin: 0 0 10px; font-size: 13px; text-transform: uppercase;
@@ -116,7 +118,7 @@
   .agent .desc { color: var(--muted); font-size: 12px; }
   .agent .meta { color: var(--muted); font-size: 11px; margin-top: 2px; }
   .queue-item {
-    border: 1px solid var(--line); border-radius: 8px;
+    border: 1px solid var(--line); border-radius: 14px;
     background: var(--panel-2); padding: 14px 16px; margin-bottom: 12px;
   }
   .queue-item.decided { opacity: .65; }
@@ -233,25 +235,81 @@
     .stats { grid-template-columns: repeat(2, 1fr); }
     .bottom { grid-template-columns: 1fr; }
   }
+  /* Mobile layout (v0.20.11 Phase B): one column, scrollable nav,
+     tables scroll sideways inside their card instead of breaking
+     the page, tap targets at least 40px, inputs full width so the
+     phone keyboard never covers the submit button. */
+  .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .view-intro { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .draft-summary {
+    background: var(--warm-soft); border-radius: 10px;
+    padding: 10px 12px; margin: 8px 0; font-size: 14px;
+  }
+  .draft-summary .who { color: var(--warm); font-weight: 700; }
+  details.proof-details { margin: 6px 0; }
+  details.proof-details summary {
+    cursor: pointer; color: var(--muted); font-size: 12px;
+    padding: 4px 0;
+  }
+  details.proof-details summary .pass { color: var(--green); }
+  details.proof-details summary .fail { color: var(--red); }
+  .badge-count {
+    background: var(--red); color: #1a0505; border-radius: 999px;
+    font-size: 11px; font-weight: 700; padding: 0 7px; margin-left: 5px;
+  }
+  @media (max-width: 640px) {
+    body { font-size: 15px; }
+    header { padding: 14px 16px 10px; }
+    header h1 { font-size: 19px; }
+    nav {
+      padding: 0 8px; flex-wrap: nowrap; overflow-x: auto;
+      -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    }
+    nav::-webkit-scrollbar { display: none; }
+    nav button { padding: 12px 10px; white-space: nowrap; min-height: 44px; }
+    main { padding: 12px 12px 20px; }
+    .stats { grid-template-columns: 1fr 1fr; gap: 8px; }
+    .stat .num { font-size: 24px; }
+    .card { padding: 12px; }
+    form.inline { flex-direction: column; align-items: stretch; }
+    form.inline label, form.inline input, form.inline select,
+    .prompt-input { width: 100%; min-width: 0; }
+    button { min-height: 40px; }
+    .actions { flex-wrap: wrap; }
+    .actions button { flex: 1 1 auto; }
+    .draft { max-height: 50vh; }
+    table { font-size: 12px; }
+    /* Sticky decision bar on phones: Approve/Edit/Reject stay in
+       thumb reach while the draft scrolls under them. */
+    .queue-item .actions {
+      position: sticky; bottom: 0; background: var(--panel-2);
+      padding: 10px 0 4px; margin-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+    th, td { padding: 6px 6px; }
+  }
 </style>
 </head>
 <body>
 <header>
   <h1><img src="/belay-icon.png" alt="" style="height: 26px; width: 26px; vertical-align: -5px; margin-right: 6px;">Belay <span>dashboard</span></h1>
-  <div class="tagline">Everything is a draft until I say send.</div>
+  <div class="tagline">Everything is a draft until you say send. Nothing sends without you.</div>
   <div class="version" id="version"></div>
   <div class="llm-status" id="llm-ready" title="Checking the configured model..."><span class="llm-dot amber" id="llm-dot"></span><span id="llm-model-label">model: checking...</span></div>
   <button class="small" id="tour-btn">Take a Tour</button>
 </header>
 <nav id="nav">
-  <button data-view="overview" class="active">Overview</button>
-  <button data-view="queue">Queue</button>
-  <button data-view="portfolio">Portfolio</button>
+  <button data-view="overview" class="active">Today</button>
+  <button data-view="queue">Needs You</button>
+  <button data-view="portfolio">Book</button>
+  <button data-view="renewals">Renewals</button>
+  <button data-view="notifications">Alerts<span class="badge-count" id="alerts-badge" style="display:none"></span></button>
+  <button data-view="search">Search</button>
   <button data-view="ask">Ask</button>
   <button data-view="memory">Memory</button>
   <button data-view="schedules">Schedules</button>
   <button data-view="escalations">Escalations</button>
-  <button data-view="writeback">Write-back</button>
+  <button data-view="writeback">CRM updates</button>
   <button data-view="mcp">MCP servers</button>
   <button data-view="agents">Agents</button>
   <button data-view="settings">Settings</button>
@@ -259,10 +317,11 @@
 </nav>
 <main>
   <div class="card" id="prompt-card">
-    <h2>Ask Belay</h2>
+    <h2>What do you need?</h2>
+    <p class="view-intro">Tell Belay the job in plain words. It drafts; you decide. Nothing sends without you.</p>
     <form class="inline" id="prompt-form">
       <input id="prompt-input" class="prompt-input" placeholder="draft a renewal brief for Acme Corp" autocomplete="off">
-      <button type="submit" class="approve">Run</button>
+      <button type="submit" class="approve">Draft it</button>
     </form>
     <div class="form-error" id="prompt-error"></div>
     <div class="note" id="prompt-result"></div>
@@ -281,13 +340,13 @@
       </div>
       <div>
         <div class="card">
-          <h2>Event log</h2>
+          <h2>Activity</h2>
           <div id="events"></div>
         </div>
       </div>
       <div>
         <div class="card">
-          <h2>Token budget</h2>
+          <h2>Activity detail: token use</h2>
           <div id="tokens"></div>
         </div>
       </div>
@@ -300,7 +359,8 @@
 
   <section class="view" id="view-queue">
     <div class="card">
-      <h2>Approval queue</h2>
+      <h2>Needs You</h2>
+      <p class="view-intro">These drafts are waiting on you. Nothing sends without you: edit keeps a draft in review, approve is the send decision. An approved QBR can be exported as a PDF.</p>
       <div id="queue"></div>
     </div>
   </section>
@@ -317,6 +377,57 @@
       <h2>Effort &amp; Time</h2>
       <div class="note">Gong time and Salesforce events cover the last 90 days; calls booked covers the next 30 days (the calendar tool's limit). Click a column header to sort.</div>
       <div id="effort-table"></div>
+    </div>
+  </section>
+
+
+  <section class="view" id="view-renewals">
+    <div class="card">
+      <h2>Renewal calendar</h2>
+      <p class="view-intro">What renews, month by month, and what is already overdue. Dates are calendar dates from your book; a missing amount shows as unknown, never guessed.</p>
+      <div class="actions"><button class="approve small" id="renewals-refresh">Refresh</button><span class="note" id="renewals-generated"></span></div>
+      <div id="renewals"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-notifications">
+    <div class="card">
+      <h2>Alerts</h2>
+      <p class="view-intro">High-risk accounts from the sweep and new items from your free alert feeds. Repeats are folded into one row, so this never turns into a storm. Acknowledge when you have seen it; if it is still firing in a week, it comes back.</p>
+      <div id="notifications"></div>
+      <div class="actions">
+        <button class="small" id="alerts-check">Check alert feeds now</button>
+        <button class="small" id="notifications-ack-all">Acknowledge all</button>
+        <span class="note" id="alerts-check-result"></span>
+      </div>
+      <h2 style="margin-top:18px">Alert feeds (free, no keys)</h2>
+      <p class="view-intro">Paste the RSS link Google Alerts or Talkwalker gives you for an account. Belay checks it only when you press the button above.</p>
+      <div id="alert-feeds"></div>
+      <form class="inline" id="alert-form">
+        <label>Account <input name="account" required placeholder="Acme Corp"></label>
+        <label>Feed link <input name="url" required placeholder="https://www.google.com/alerts/feeds/..." size="36"></label>
+        <label>Source
+          <select name="kind"><option value="google-alerts">Google Alerts</option><option value="talkwalker">Talkwalker</option><option value="rss">Other RSS</option></select>
+        </label>
+        <button type="submit" class="approve">Add feed</button>
+      </form>
+      <div class="form-error" id="alert-error"></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-search">
+    <div class="card">
+      <h2>Search drafts and memory</h2>
+      <p class="view-intro">Find anything Belay drafted or anything you decided. Searches the live stores, so results are never out of date.</p>
+      <form class="inline" id="search-form">
+        <input class="prompt-input" id="search-input" placeholder="champion departed, SSO, renewal..." autocomplete="off">
+        <label>Show
+          <select id="search-kind"><option value="all">Drafts and memory</option><option value="drafts">Drafts only</option><option value="memory">Memory only</option></select>
+        </label>
+        <button type="submit" class="approve">Search</button>
+      </form>
+      <div class="form-error" id="search-error"></div>
+      <div id="search-results"></div>
     </div>
   </section>
 
@@ -543,6 +654,8 @@ document.querySelectorAll("#nav button").forEach(function (btn) {
     document.querySelectorAll("section.view").forEach(function (sec) {
       sec.classList.toggle("active", sec.id === "view-" + currentView);
     });
+    if (currentView === "renewals" &&
+        !document.getElementById("renewals").innerHTML) loadRenewals();
   });
 });
 async function api(path, opts) {
@@ -636,6 +749,7 @@ function render(state) {
   renderEscalations(state);
   renderWriteback(state);
   renderMcp(state);
+  renderNotifications(state);
   var ev = document.getElementById("events");
   ev.innerHTML = state.events.length
     ? state.events.map(function (e) {
@@ -643,7 +757,7 @@ function render(state) {
           '<span class="kind-' + esc(e.kind) + '">' + esc(e.kind) + '</span> ' +
           esc(e.text) + '</div>';
       }).join("")
-    : '<div class="note">No events yet. Queue a draft to start the log.</div>';
+    : '<div class="note">Nothing yet today. Your first draft will show up here.</div>';
   var t = state.tokens;
   document.getElementById("tokens").innerHTML =
     (t.unlimited
@@ -1010,14 +1124,34 @@ function citedHtml(text, citations) {
   });
 }
 function proofHtml(item) {
+  // Proof stays one tap away, never hidden: the summary line
+  // carries the pass/fail count, expanding shows every check.
   var proofItems = item.proof.map(function (p) {
     return '<li><span class="' + (p.passed ? "pass" : "fail") + '">' +
       (p.passed ? "PASS" : "FAIL") + '</span> ' + esc(p.label) +
       (p.passed ? "" : " (" + esc(p.detail || "") + ")") + '</li>';
   }).join("");
-  return item.proof.length
-    ? '<div class="proof">Completeness check:<ul>' + proofItems + '</ul></div>'
-    : '<div class="proof">Completeness check: none recorded for this draft.</div>';
+  if (!item.proof.length) {
+    return '<div class="proof">Checks: none recorded for this draft.</div>';
+  }
+  var passed = item.proof.filter(function (p) { return p.passed; }).length;
+  var failed = item.proof.length - passed;
+  return '<details class="proof-details"><summary>Checks: ' +
+    '<span class="pass">' + passed + ' passed</span>' +
+    (failed ? ', <span class="fail">' + failed + ' need a look</span>' : "") +
+    ' — tap to see each one</summary>' +
+    '<div class="proof"><ul>' + proofItems + '</ul></div></details>';
+}
+function summaryHtml(item) {
+  // Plain summary first: who, what account, and the draft's first
+  // real sentence, before any checklist or citation machinery.
+  var text = String(item.draft || "").replace(/\[S\d+\]/g, "").trim();
+  var firstLine = text.split("\n").filter(function (l) { return l.trim() && l.indexOf("[STUB") !== 0; })[0] || "";
+  if (firstLine.length > 220) firstLine = firstLine.slice(0, 220) + "...";
+  return '<div class="draft-summary"><span class="who">' + esc(item.agent) +
+    '</span>' + (item.account ? " for <b>" + esc(item.account) + "</b>" : "") +
+    (firstLine ? "<div>" + esc(firstLine) + "</div>" : "") +
+    '<div class="note">Nothing sends without you.</div></div>';
 }
 function writesHtml(item) {
   if (!item.writes || !item.writes.length) return "";
@@ -1057,7 +1191,13 @@ function queueItemHtml(item) {
       '<button class="reject" data-id="' + esc(item.id) + '" data-action="reject">Reject</button>' +
       '</div>'
     : '<div class="note">Decided: ' + esc(item.status) +
-      (item.decided_at ? ' · ' + esc(item.decided_at) : '') + '</div>';
+      (item.decided_at ? ' · ' + esc(item.decided_at) : '') + '</div>' +
+      (item.agent === "qbr-builder" && item.status === "approved"
+        ? '<div class="actions"><a href="/api/approvals/' +
+          encodeURIComponent(item.id) + '/qbr.pdf">' +
+          '<button class="approve small" type="button">Export QBR PDF</button></a>' +
+          '<span class="note">Branded PDF with key figures and sources. The export is recorded in the audit log.</span></div>'
+        : "");
   // A stub draft carries a persistent STUB badge in the head,
   // visible without scrolling, and the full gathered context sits
   // behind an expandable debug view: the card shows the short
@@ -1093,7 +1233,7 @@ function queueItemHtml(item) {
     '<div class="head"><span><span class="agent-name">' + esc(item.agent) + '</span>' + stubBadge + emptyBadge + unknownBadge +
     ' <span class="account">' + esc(item.account || "") + '</span></span>' +
     '<span class="when">' + esc(item.created_at) + ' · ' + esc(item.status) + '</span></div>' +
-    proofHtml(item) + unknownsHtml + emptyWarning +
+    summaryHtml(item) + unknownsHtml + emptyWarning + proofHtml(item) +
     '<div class="draft">' + citedHtml(item.draft, item.citations) + '</div>' +
     stubContext +
     '<div class="edit-slot"></div>' +
@@ -1103,8 +1243,8 @@ function queueItemHtml(item) {
 function renderQueue(state) {
   var q = document.getElementById("queue");
   if (!state.queue.length) {
-    q.innerHTML = '<div class="empty">Queue is empty. No drafts waiting.<br>' +
-      'Run a job from the CLI to queue a draft.</div>';
+    q.innerHTML = '<div class="empty">All clear. Nothing needs you right now.<br>' +
+      'Ask Belay for a draft above whenever you are ready.</div>';
     return;
   }
   q.innerHTML = state.queue.map(queueItemHtml).join("");
@@ -1151,6 +1291,94 @@ function openEditor(id) {
     loadState();
   });
 }
+
+function moneyText(v) {
+  return v == null ? "unknown" : "$" + Number(v).toLocaleString("en-US");
+}
+function renderNotifications(state) {
+  var data = state.notifications || { digest: { open_count: 0, accounts: [] }, open: [] };
+  var badge = document.getElementById("alerts-badge");
+  if (badge) {
+    badge.style.display = data.digest.open_count ? "" : "none";
+    badge.textContent = data.digest.open_count;
+  }
+  var el = document.getElementById("notifications");
+  if (!el) return;
+  if (!data.open.length) {
+    el.innerHTML = '<div class="empty">No open alerts. Run the risk sweep on Overview, or check your alert feeds.</div>';
+  } else {
+    el.innerHTML = '<div class="note">' + esc(data.digest.open_count) +
+      ' open across ' + esc(data.digest.account_count) + ' account(s), batched by account.</div>' +
+      data.open.map(function (n) {
+        return '<div class="record"><span class="pill ' + esc(n.severity) + '">' +
+          esc(n.severity) + '</span> <b>' + esc(n.account) + '</b> ' + esc(n.title) +
+          (n.seen_count > 1 ? ' <span class="meta">seen ' + esc(n.seen_count) + 'x</span>' : "") +
+          '<div class="meta">' + esc(n.detail || "") +
+          (n.link ? ' <a href="' + esc(safeUrl(n.link)) + '" target="_blank" rel="noopener">open</a>' : "") +
+          '</div><div class="actions"><button class="small" data-ack="' + esc(n.id) +
+          '">Acknowledge</button></div></div>';
+      }).join("");
+    el.querySelectorAll("[data-ack]").forEach(function (btn) {
+      btn.addEventListener("click", async function () {
+        try { await api("/api/notifications/" + encodeURIComponent(btn.dataset.ack) + "/ack", { method: "POST" }); }
+        catch (e) { alert(e.message); }
+        loadState();
+      });
+    });
+  }
+  var feeds = document.getElementById("alert-feeds");
+  if (feeds) {
+    var list = state.alert_feeds || [];
+    feeds.innerHTML = list.length ? list.map(function (f) {
+      return '<div class="record"><b>' + esc(f.account) + '</b> <span class="meta">' +
+        esc(f.kind) + (f.last_checked ? " · checked " + esc(f.last_checked) : " · never checked") +
+        (f.last_error ? " · last error: " + esc(f.last_error) : "") + '</span>' +
+        '<div class="actions"><button class="small" data-remove-feed="' + esc(f.id) +
+        '">Remove</button></div></div>';
+    }).join("") : '<div class="note">No alert feeds yet.</div>';
+    feeds.querySelectorAll("[data-remove-feed]").forEach(function (btn) {
+      btn.addEventListener("click", async function () {
+        try { await api("/api/alerts/" + encodeURIComponent(btn.dataset.removeFeed), { method: "DELETE" }); }
+        catch (e) { alert(e.message); }
+        loadState();
+      });
+    });
+  }
+}
+async function loadRenewals() {
+  var el = document.getElementById("renewals");
+  el.innerHTML = '<div class="note">Loading your renewal calendar...</div>';
+  try {
+    var view = await api("/api/renewals?months=6");
+    document.getElementById("renewals-generated").textContent =
+      "from " + view.today + " · next 90 days: " + view.windows.next_90d.count +
+      " renewal(s), " + moneyText(view.windows.next_90d.value);
+    var html = "";
+    if (view.overdue.length) {
+      html += '<h2>Overdue</h2><div class="table-scroll"><table><tr><th>Date</th><th>Account</th><th>Amount</th><th>Stage</th></tr>' +
+        view.overdue.map(function (i) {
+          return "<tr><td>" + esc(i.date) + "</td><td>" + esc(i.account || "") +
+            "</td><td>" + moneyText(i.amount) + "</td><td>" + esc(i.stage || "") + "</td></tr>";
+        }).join("") + "</table></div>";
+    }
+    html += view.months.map(function (m) {
+      return "<h2>" + esc(m.label) + " · " + esc(m.count) + " renewal(s) · " +
+        moneyText(m.value) + "</h2>" + (m.items.length
+          ? '<div class="table-scroll"><table><tr><th>Date</th><th>Account</th><th>Amount</th><th>Stage</th></tr>' +
+            m.items.map(function (i) {
+              return "<tr><td>" + esc(i.date) + "</td><td>" + esc(i.account || "") +
+                "</td><td>" + moneyText(i.amount) + "</td><td>" + esc(i.stage || "") + "</td></tr>";
+            }).join("") + "</table></div>"
+          : '<div class="note">Nothing renews this month.</div>');
+    }).join("");
+    if (view.undated) html += '<div class="note">' + esc(view.undated) + ' renewal(s) have no date and are not placed on the calendar.</div>';
+    (view.gaps || []).forEach(function (g) { html += '<div class="note">Gap: ' + esc(g) + "</div>"; });
+    el.innerHTML = html;
+  } catch (e) {
+    el.innerHTML = '<div class="form-error">' + esc(e.message) + "</div>";
+  }
+}
+
 function renderSweep(state) {
   var el = document.getElementById("sweep");
   var sw = state.sweep || { ran_at: null, results: [], gaps: [] };
@@ -1337,6 +1565,60 @@ function renderMcp(state) {
     });
   });
 }
+
+document.getElementById("renewals-refresh").addEventListener("click", loadRenewals);
+document.getElementById("notifications-ack-all").addEventListener("click", async function () {
+  try { await api("/api/notifications/ack-all", { method: "POST" }); }
+  catch (e) { alert(e.message); }
+  loadState();
+});
+document.getElementById("alerts-check").addEventListener("click", async function () {
+  var out = document.getElementById("alerts-check-result");
+  out.textContent = "Checking feeds...";
+  try {
+    var r = await api("/api/alerts/check", { method: "POST" });
+    out.textContent = "Checked " + r.feeds_checked + " feed(s): " + r.created +
+      " new, " + r.refreshed + " already seen." +
+      (r.gaps.length ? " Gaps: " + r.gaps.join("; ") : "");
+  } catch (e) { out.textContent = e.message; }
+  loadState();
+});
+document.getElementById("alert-form").addEventListener("submit", async function (ev) {
+  ev.preventDefault();
+  var form = ev.target;
+  try {
+    await api("/api/alerts", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account: form.account.value, url: form.url.value, kind: form.kind.value }) });
+    form.reset();
+    document.getElementById("alert-error").textContent = "";
+  } catch (e) { document.getElementById("alert-error").textContent = e.message; }
+  loadState();
+});
+document.getElementById("search-form").addEventListener("submit", async function (ev) {
+  ev.preventDefault();
+  var q = document.getElementById("search-input").value.trim();
+  var kind = document.getElementById("search-kind").value;
+  var el = document.getElementById("search-results");
+  if (!q) { el.innerHTML = '<div class="note">Type something to search for.</div>'; return; }
+  el.innerHTML = '<div class="note">Searching...</div>';
+  try {
+    var r = await api("/api/search?q=" + encodeURIComponent(q) + "&kind=" + encodeURIComponent(kind));
+    document.getElementById("search-error").textContent = "";
+    el.innerHTML = r.results.length
+      ? '<div class="note">' + esc(r.counts.drafts) + ' draft(s), ' + esc(r.counts.memory) + ' memory record(s).</div>' +
+        r.results.map(function (hit) {
+          return '<div class="record"><span class="pill pending">' + esc(hit.kind) + '</span> <b>' +
+            esc(hit.account || "") + '</b> <span class="meta">' + esc(hit.agent) + " · " +
+            esc(hit.status) + " · " + esc(hit.timestamp) + '</span><div>' +
+            esc(hit.snippet) + "</div></div>";
+        }).join("")
+      : '<div class="empty">No matches. Try fewer words.</div>';
+  } catch (e) {
+    document.getElementById("search-error").textContent = e.message;
+    el.innerHTML = "";
+  }
+});
 document.getElementById("prompt-form").addEventListener("submit", async function (ev) {
   ev.preventDefault();
   var form = ev.target;

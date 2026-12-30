@@ -137,7 +137,7 @@ def _seed(path: str, drafts: list) -> ApprovalQueue:
 
 class TestCallRecapRegistered(unittest.TestCase):
     def test_twenty_agents_registered(self):
-        self.assertEqual(len(AGENTS), 28)
+        self.assertEqual(len(AGENTS), 29)
         implemented = [n for n, a in AGENTS.items() if a.implemented]
         self.assertEqual(
             sorted(implemented),
@@ -160,6 +160,7 @@ class TestCallRecapRegistered(unittest.TestCase):
                 "health-drop-diagnosis",
                 "inbox-triage",
                 "onboarding-guide",
+                "outbound-sequence",
                 "portfolio-digest",
                 "qbr-builder",
                 "renewal-desk",

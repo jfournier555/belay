@@ -1,14 +1,15 @@
-"""The specialist agents: the twenty-eight post-sales jobs the harness covers.
+"""The specialist agents: the twenty-nine post-sales jobs the harness covers.
 
-The twenty-eight jobs are the post-sales jobs that matter: scout, briefer,
+The twenty-nine jobs are the post-sales jobs that matter: scout, briefer,
 onboarding guide, expansion spotter, QBR builder, advocate finder,
 renewal desk, voice-of-customer, value-finder, salesforce-updater,
 risk-watcher, escalation-manager, competitive-defense,
 stakeholder-mapper, case-triage, champion-change, handoff,
 adoption-gaps, call-recap-and-commitments, trust-repair, ebr-prep, and
-churn-post-mortem, and inbox-triage.
+churn-post-mortem, inbox-triage, and outbound-sequence (v0.20.11
+Phase B).
 
-V1 implements twenty-eight end to end:
+V1 implements twenty-nine end to end:
 - renewal-desk: the highest-stakes job. Gathers account health, open
   renewal opportunity, open cases, and recent Slack signals, then drafts a
   renewal plan. Ties directly to the Renewal Scorecard on jfournier.net.
@@ -180,7 +181,7 @@ V1 implements twenty-eight end to end:
   the week. Health figures are harness-computed. With no accounts the
   draft says so, stated as such.
 
-All twenty-eight are implemented. Every job in the harness has a working agent.
+All twenty-nine are implemented. Every job in the harness has a working agent.
 
 Every agent follows the same contract:
 1. gather() calls tools through the registry (summary-first results only).
@@ -451,6 +452,11 @@ from .onboarding_guide import (
     OnboardingGuideAgent,
 )
 
+from .outbound_sequence import (
+    OutboundSequenceAgent,
+    _outbound_block,
+)
+
 from .portfolio_digest import (
     PortfolioDigestAgent,
     _HEALTH_ORDER,
@@ -513,7 +519,7 @@ from .voice_of_customer import (
 )
 
 def build_agents() -> dict[str, Agent]:
-    """All twenty-eight agents, keyed by name. All implemented."""
+    """All twenty-nine agents, keyed by name. All implemented."""
     agents: dict[str, Agent] = {
         "renewal-desk": RenewalDeskAgent(),
         "briefer": BrieferAgent(),
@@ -543,6 +549,7 @@ def build_agents() -> dict[str, Agent]:
         "health-drop-diagnosis": HealthDropDiagnosisAgent(),
         "customer-health-review": CustomerHealthReviewAgent(),
         "churn-save-plan": ChurnSavePlanAgent(),
+        "outbound-sequence": OutboundSequenceAgent(),
     }
     return agents
 

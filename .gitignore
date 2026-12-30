@@ -24,6 +24,10 @@ mcp-servers.json.tmp
 usage.json
 audit.jsonl
 sweep.json
+notifications.json
+notifications.json.tmp
+alerts.json
+alerts.json.tmp
 schedules.json
 demo-seed.json
 

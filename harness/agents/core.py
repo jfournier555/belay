@@ -192,7 +192,8 @@ class Agent:
     """One specialist agent.
 
     `required_sources` is the required-inputs contract
-    (v0.20.10, all 28 agents since v0.20.11 Phase A). An agent
+    (v0.20.10, all agents since v0.20.11 Phase A; outbound-sequence
+    carries the contract from day one, Phase B). An agent
     that declared none would keep its previous behavior exactly:
     no unknowns block, no extra proof item."""
 

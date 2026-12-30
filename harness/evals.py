@@ -3,8 +3,8 @@ for every agent.
 
 Fifteen scenarios, three each for risk-watcher, briefer,
 renewal-desk, champion-change, and qbr-builder, plus one
-missing-input scenario for each of the other twenty-three agents
-(v0.20.11 Phase A: required-inputs contracts cover all 28), run
+missing-input scenario for each of the other twenty-four agents
+(v0.20.11: required-inputs contracts cover all 29), run
 against the demo book (connectors/csv/sample_accounts.csv, ten
 fictional accounts) with the stub LLM and stub connectors. One
 scenario per agent removes a required input, so the unknowns
@@ -626,8 +626,18 @@ GOLDEN_CASES: tuple[EvalCase, ...] = (
         source_amounts=(120000,),
         allowed_names=("Dana Cole", "Sam Reyes"),
     ),
+    EvalCase(
+        id="outbound-sequence-missing-input",
+        agent="outbound-sequence",
+        account="Acme Corp",
+        prompt="outbound sequence cadence for Acme Corp",
+        must_appear=('Acme Corp', 'Unknown: Customer email'),
+        missing_tools=('gmail_search_messages',),
+        expected_unknowns=('Customer email',),
+        source_amounts=(120000,),
+        allowed_names=("Dana Cole", "Sam Reyes"),
+    ),
 )
-
 
 @dataclass
 class RoutingCase:

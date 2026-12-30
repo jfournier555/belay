@@ -5,10 +5,35 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "belay"
 version = "0.20.10"
-description = "The chassis around the model for post-sales teams: router, tools, approvals. Model-agnostic, MCP-based, low token use."
+description = "A local-first, approval-first sales co-pilot for post-sales teams: 29 agents draft renewals, risk briefs, and QBRs with sources; nothing sends without approval."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
+authors = [
+    { name = "Justin Fournier" },
+]
+keywords = [
+    "customer-success",
+    "post-sales",
+    "ai-agents",
+    "local-first",
+    "approval-queue",
+    "mcp",
+    "renewals",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Web Environment",
+    "Intended Audience :: Customer Service",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "mcp>=1.0,<2",
     "httpx>=0.27,<1",
@@ -18,8 +43,21 @@ dependencies = [
     "scrapling[fetchers]>=0.5.1,<0.6",
 ]
 
+[project.urls]
+Homepage = "https://jfournier.net/belay/"
+Repository = "https://github.com/jfournier555/belay"
+Issues = "https://github.com/jfournier555/belay/issues"
+
 [project.scripts]
+belay = "harness.run:main"
 cs-harness = "harness.run:main"
 
 [tool.setuptools.packages.find]
 include = ["harness*", "connectors*"]
+
+# Non-code files the installed package reads at runtime: the
+# dashboard template, help source, icon, and the demo CSV book.
+# Without these a pip install would import but not serve.
+[tool.setuptools.package-data]
+harness = ["dashboard.html", "assets/*.md", "assets/*.png"]
+"connectors.csv" = ["*.csv", "*.md"]

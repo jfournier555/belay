@@ -114,7 +114,7 @@ class TestDemoUpgrade(unittest.TestCase):
     def test_drafts_span_all_agents(self):
         agents = {item.agent for item in self.items}
         self.assertEqual(agents, set(AGENTS))
-        self.assertEqual(len(agents), 28)
+        self.assertEqual(len(agents), 29)
         # Varying degrees of usage: heavy agents repeat, light
         # agents appear once.
         from collections import Counter
@@ -123,12 +123,12 @@ class TestDemoUpgrade(unittest.TestCase):
         self.assertGreaterEqual(per_agent["risk-watcher"], 4)
         self.assertEqual(per_agent["portfolio-digest"], 1)
         self.assertEqual(per_agent["scout"], 1)
-        self.assertEqual(self.report["counts"]["approvals"], 40)
+        self.assertEqual(self.report["counts"]["approvals"], 41)
         statuses = sorted(item.status for item in self.items)
         self.assertEqual(statuses.count("approved"), 6)
         self.assertEqual(statuses.count("edited"), 3)
         self.assertEqual(statuses.count("rejected"), 2)
-        self.assertEqual(statuses.count("pending"), 29)
+        self.assertEqual(statuses.count("pending"), 30)
         for item in self.items:
             self.assertTrue(item.draft.strip())
             # Core drafts are stub-labeled with Ollama down;
@@ -281,7 +281,7 @@ class TestDemoUpgrade(unittest.TestCase):
 
         report = clear_demo(self.config, out=lambda text: None)
         self.assertEqual(report["status"], "cleared")
-        self.assertEqual(report["counts"]["approvals"], 40)
+        self.assertEqual(report["counts"]["approvals"], 41)
         self.assertEqual(report["counts"]["memory"], 11)
         self.assertEqual(report["counts"]["schedules"], 2)
 

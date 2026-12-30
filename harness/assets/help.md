@@ -124,7 +124,7 @@ it is never guessed.
 
 ## Agents
 
-Belay ships 28 specialist agents. The list below is rendered from
+Belay ships 29 specialist agents. The list below is rendered from
 the live agent registry at request time, so it always matches what
 is installed. Each agent gathers from the connectors, drafts with
 sources and a completeness check, and waits in the approval queue.
@@ -136,3 +136,25 @@ live tool registry at request time, grouped by connector, so it
 always matches what is installed. A connector with no credentials
 configured serves realistic sample data labeled STUB; a connector
 with credentials serves live data.
+
+## Search, renewals, alerts, QBR PDF
+
+**Search** finds anything Belay drafted or anything you decided,
+across drafts and memory. It searches the live stores, so results
+are never out of date. Every word you type must match; use fewer
+words for more results.
+
+**Renewals** is the renewal calendar: what renews month by month,
+what is overdue, and the next 30/60/90 days. Dates are calendar
+dates from your book. A missing amount shows as unknown.
+
+**Alerts** collects high-risk accounts from the risk sweep and new
+items from free alert feeds. Add the RSS link Google Alerts or
+Talkwalker gives you for an account; no keys, and Belay checks only
+when you press the button. Repeats fold into one row. Acknowledge
+what you have seen; if it is still firing in a week, it returns.
+
+**QBR PDF.** An approved QBR draft can be exported as a branded
+PDF with key figures pulled at export time and its sources listed.
+Only approved QBRs export, and every export is recorded in the
+audit log. Nothing sends without you.

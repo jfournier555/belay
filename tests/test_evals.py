@@ -28,7 +28,7 @@ from harness.run import main
 
 class TestGoldenCases(unittest.TestCase):
     def test_three_cases_per_core_agent(self):
-        self.assertEqual(len(GOLDEN_CASES), 38)
+        self.assertEqual(len(GOLDEN_CASES), 39)
         for agent in CORE_AGENTS:
             cases = [c for c in GOLDEN_CASES if c.agent == agent]
             self.assertEqual(len(cases), 3, agent)
@@ -58,7 +58,7 @@ class TestGoldenCases(unittest.TestCase):
         ]
         self.assertEqual(failures, [])
         self.assertEqual(report["passed"], report["total"])
-        self.assertEqual(report["total"], 43)  # 38 golden + 5 routing
+        self.assertEqual(report["total"], 44)  # 39 golden + 5 routing
 
     def test_agent_filter_runs_only_that_agent(self):
         report = run_evals(agent="briefer")
@@ -94,7 +94,7 @@ class TestEvalCli(unittest.TestCase):
             code = main(["eval"])
         self.assertEqual(code, 0)
         text = out.getvalue()
-        self.assertIn("43/43 cases passed", text)
+        self.assertIn("44/44 cases passed", text)
         self.assertIn("PASS risk-ember", text)
         self.assertIn("not a grade of real-model prose", text)
 

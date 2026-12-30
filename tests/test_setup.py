@@ -269,17 +269,17 @@ class TestDemoSeed(unittest.TestCase):
         report, io = self._seed()
         self.assertEqual(report["status"], "seeded")
         self.assertFalse(report["real_drafts"])
-        self.assertEqual(report["counts"]["approvals"], 40)
+        self.assertEqual(report["counts"]["approvals"], 41)
         self.assertEqual(report["counts"]["schedules"], 2)
         self.assertGreaterEqual(report["counts"]["memory"], 1)
         self.assertGreaterEqual(report["counts"]["escalations"], 1)
         queue = ApprovalQueue(self.config.approvals_file)
         items = queue.list_all()
-        self.assertEqual(len(items), 40)
+        self.assertEqual(len(items), 41)
         statuses = sorted(item.status for item in items)
         self.assertEqual(
             statuses,
-            ["approved"] * 6 + ["edited"] * 3 + ["pending"] * 29
+            ["approved"] * 6 + ["edited"] * 3 + ["pending"] * 30
             + ["rejected"] * 2,
         )
         for item in items:
@@ -342,7 +342,7 @@ class TestDemoSeed(unittest.TestCase):
         marker_path = os.path.join(self._tmpdir.name, "demo-seed.json")
         with open(marker_path, "r", encoding="utf-8") as f:
             marker = json.load(f)
-        self.assertEqual(len(marker["approvals"]), 40)
+        self.assertEqual(len(marker["approvals"]), 41)
 
     def test_seed_ollama_up_model_missing_seeds_stub(self):
         # The server answers but the model is not pulled: the demo
@@ -365,7 +365,7 @@ class TestDemoSeed(unittest.TestCase):
         self.assertFalse(report["real_drafts"])
         queue = ApprovalQueue(self.config.approvals_file)
         items = queue.list_all()
-        self.assertEqual(len(items), 40)
+        self.assertEqual(len(items), 41)
         for item in items:
             self.assertTrue(
                 "STUB DRAFT" in item.draft
@@ -401,7 +401,7 @@ class TestDemoSeed(unittest.TestCase):
         report, _io = self._seed()
         self.assertEqual(report["status"], "seeded")
         self.assertEqual(
-            len(ApprovalQueue(self.config.approvals_file).list_all()), 41
+            len(ApprovalQueue(self.config.approvals_file).list_all()), 42
         )
 
     def test_already_seeded(self):
@@ -421,7 +421,7 @@ class TestDemoSeed(unittest.TestCase):
         io = _IO([])
         report = clear_demo(self.config, out=io.out)
         self.assertEqual(report["status"], "cleared")
-        self.assertEqual(report["counts"]["approvals"], 40)
+        self.assertEqual(report["counts"]["approvals"], 41)
         remaining = ApprovalQueue(self.config.approvals_file).list_all()
         self.assertEqual(len(remaining), 1)
         self.assertEqual(remaining[0].job.get("account"), "Real Corp")

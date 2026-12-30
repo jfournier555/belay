@@ -67,7 +67,7 @@ class TestContractsDeclared(unittest.TestCase):
                 self.assertTrue(required.question.endswith("?"), agent)
 
     def test_every_agent_declares_a_contract(self):
-        self.assertEqual(len(AGENTS), 28)
+        self.assertEqual(len(AGENTS), 29)
         for name, agent in AGENTS.items():
             self.assertTrue(agent.required_sources, name)
             for required in agent.required_sources:

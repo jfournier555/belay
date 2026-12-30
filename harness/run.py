@@ -34,6 +34,11 @@ Usage:
     python -m harness.run tokens [--file <path>]
     python -m harness.run audit [query] [--decision approved|edited|rejected]
     python -m harness.run doctor [--json] [--stub]
+    python -m harness.run search <query> [--kind drafts|memory]
+    python -m harness.run renewals [--months 6]
+    python -m harness.run notifications list|ack <id>|ack-all
+    python -m harness.run alerts list|add|remove|check
+    python -m harness.run qbr export <draft-id> [--out <path>]
     python -m harness.run dashboard [--port 8000]
     python -m harness.run launch [--port 8000]
     python -m harness.run mcp
@@ -606,7 +611,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_agents(_args: argparse.Namespace) -> int:
-    """List the twenty-eight agents and whether each is implemented in v1."""
+    """List the twenty-nine agents and whether each is implemented in v1."""
     for name in sorted(AGENTS):
         agent = AGENTS[name]
         status = "implemented" if agent.implemented else "planned"
@@ -1084,6 +1089,16 @@ def cmd_sweep(args: argparse.Namespace) -> int:
     registry = build_registry(config)
     result = run_sweep(registry, config)
     SweepStore(config.sweep_file).save(result)
+    from harness.notifications import NotificationStore, notify_from_sweep
+
+    notified = notify_from_sweep(
+        NotificationStore(config.notifications_file), result
+    )
+    if notified["created"] or notified["refreshed"]:
+        print(
+            "Risk notifications: %d new, %d refreshed (deduped)."
+            % (notified["created"], notified["refreshed"])
+        )
     if not result["results"]:
         print("Sweep found no accounts.")
         for gap in result["gaps"]:
@@ -1444,6 +1459,174 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0 if report["passed"] == report["total"] else 1
 
 
+def cmd_search(args: argparse.Namespace) -> int:
+    """Search drafts and memory, live stores, no index (Phase B)."""
+    from harness.search import search_stores
+
+    config = Config.from_env()
+    result = search_stores(
+        ApprovalQueue(config.approvals_file),
+        AccountMemory(config.memory_file),
+        args.query, kind=args.kind, agent=args.agent,
+        account=args.account, status=args.status, limit=args.limit,
+    )
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return 0
+    if not result["results"]:
+        print("No matches for %r." % args.query)
+        return 0
+    print(
+        "%d draft(s), %d memory record(s) match %r:"
+        % (result["counts"]["drafts"], result["counts"]["memory"], args.query)
+    )
+    for hit in result["results"]:
+        print(
+            "  [%s] %s  %s  %s  (%s) %s"
+            % (hit["kind"], hit["id"], hit["agent"], hit["account"],
+               hit["status"], hit["snippet"])
+        )
+    return 0
+
+
+def cmd_renewals(args: argparse.Namespace) -> int:
+    """Renewal calendar by month (Phase B), harness-computed."""
+    from harness.dashboard import renewals_view
+
+    config = Config.from_env()
+    if args.stub:
+        config.stub_mode = True
+    view = renewals_view(build_registry(config), config, months=args.months)
+    if args.json:
+        print(json.dumps(view, indent=2))
+        return 0
+    print("Renewal calendar from %s:" % view["today"])
+    if view["overdue"]:
+        print("  Overdue:")
+        for item in view["overdue"]:
+            print("    %s  %s  %s" % (item["date"], item["account"], item["amount"]))
+    for month in view["months"]:
+        print("  %s: %d renewal(s), value %s"
+              % (month["label"], month["count"], month["value"]))
+        for item in month["items"]:
+            print("    %s  %s  %s" % (item["date"], item["account"], item["amount"]))
+    for gap in view["gaps"]:
+        print("  Gap: %s" % gap)
+    return 0
+
+
+def cmd_notifications(args: argparse.Namespace) -> int:
+    """Risk notifications: list the digest, acknowledge (Phase B)."""
+    from harness.notifications import NotificationStore
+
+    config = Config.from_env()
+    store = NotificationStore(config.notifications_file)
+    if args.action == "ack":
+        if not args.item_id:
+            print("notifications ack needs an id.", file=sys.stderr)
+            return 2
+        item = store.acknowledge(args.item_id)
+        if item is None:
+            print("Unknown notification: %s" % args.item_id, file=sys.stderr)
+            return 1
+        print("Acknowledged %s." % item["id"])
+        return 0
+    if args.action == "ack-all":
+        print("Acknowledged %d notification(s)." % store.acknowledge_all())
+        return 0
+    digest = store.digest()
+    if args.json:
+        print(json.dumps({"digest": digest, "open": store.list_open()}, indent=2))
+        return 0
+    if not digest["open_count"]:
+        print("No open notifications.")
+        return 0
+    print("%d open notification(s) across %d account(s):"
+          % (digest["open_count"], digest["account_count"]))
+    for item in store.list_open():
+        print("  [%s] %s  %s  %s"
+              % (item["severity"], item["id"], item["account"], item["title"]))
+        if item.get("detail"):
+            print("      %s" % item["detail"])
+    return 0
+
+
+def cmd_alerts(args: argparse.Namespace) -> int:
+    """Engagement-alert feeds: free per-account RSS (Phase B)."""
+    from harness.notifications import (
+        AlertFeedStore, NotificationStore, check_alert_feeds,
+    )
+
+    config = Config.from_env()
+    feeds = AlertFeedStore(config.alerts_file)
+    if args.action == "add":
+        try:
+            feed = feeds.add(args.account or "", args.url or "", args.kind)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print("Alert feed %s for %s (%s)." % (feed["id"], feed["account"], feed["kind"]))
+        return 0
+    if args.action == "remove":
+        if not args.feed_id or not feeds.remove(args.feed_id):
+            print("Unknown alert feed.", file=sys.stderr)
+            return 1
+        print("Removed %s." % args.feed_id)
+        return 0
+    if args.action == "check":
+        result = check_alert_feeds(
+            feeds, NotificationStore(config.notifications_file)
+        )
+        print("Checked %d feed(s): %d new, %d refreshed (deduped)."
+              % (result["feeds_checked"], result["created"], result["refreshed"]))
+        for gap in result["gaps"]:
+            print("  Gap: %s" % gap)
+        return 0
+    if args.json:
+        print(json.dumps(feeds.list(), indent=2))
+        return 0
+    if not feeds.list():
+        print("No alert feeds configured. Add one: alerts add --account "
+              "\"Acme Corp\" --url <google-alerts-rss-url> --kind google-alerts")
+        return 0
+    for feed in feeds.list():
+        print("  %s  %s  %s  %s" % (feed["id"], feed["account"], feed["kind"], feed["url"]))
+    return 0
+
+
+def cmd_qbr(args: argparse.Namespace) -> int:
+    """Export an approved QBR draft as a branded PDF (Phase B).
+
+    The gate is in export_qbr_pdf: approved qbr-builder drafts
+    only, audit entry appended before the file is written back.
+    """
+    from harness.audit import AuditLog
+    from harness.qbr_pdf import QBRExportRefused, export_qbr_pdf, qbr_filename
+
+    config = Config.from_env()
+    if args.stub:
+        config.stub_mode = True
+    queue = ApprovalQueue(config.approvals_file)
+    item = queue.get(args.item_id)
+    if item is None:
+        print("Unknown approval item: %s" % args.item_id, file=sys.stderr)
+        return 1
+    try:
+        pdf = export_qbr_pdf(
+            item, build_registry(config), AuditLog(config.audit_file),
+            actor="cli",
+        )
+    except QBRExportRefused as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    out = args.out or qbr_filename(item)
+    with open(out, "wb") as f:
+        f.write(pdf)
+    print("Wrote %s (%d bytes). Export recorded in %s."
+          % (out, len(pdf), config.audit_file))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cs-harness",
@@ -1466,7 +1649,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--no-memory", action="store_true", help="Run cold: do not load the account's memory as context.")
     run_p.set_defaults(func=cmd_run)
 
-    agents_p = sub.add_parser("agents", help="List the twenty-eight agents.")
+    agents_p = sub.add_parser("agents", help="List the twenty-nine agents.")
     agents_p.set_defaults(func=cmd_agents)
 
     tools_p = sub.add_parser("tools", help="List registered connector tools.")
@@ -1585,7 +1768,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Search the approval audit log (who approved/edited/rejected what, when).",
     )
     audit_p.add_argument("query", nargs="?", help="Free-text match across audit fields.")
-    audit_p.add_argument("--decision", choices=["approved", "edited", "rejected"], help="Only this decision.")
+    audit_p.add_argument("--decision", choices=["approved", "edited", "rejected", "qbr_exported"], help="Only this decision.")
     audit_p.add_argument("--agent", help="Only this agent.")
     audit_p.add_argument("--account", help="Only this account.")
     audit_p.add_argument("--draft", help="Only this draft id.")
@@ -1606,7 +1789,50 @@ def build_parser() -> argparse.ArgumentParser:
     eval_p.add_argument("--agent", help="Only this agent's cases.")
     eval_p.add_argument("--json", action="store_true", help="Print the report as JSON.")
     eval_p.set_defaults(func=cmd_eval)
+
+    search_p = sub.add_parser(
+        "search", help="Search drafts and memory (live stores, no index).")
+    search_p.add_argument("query", help="Search terms; every term must match.")
+    search_p.add_argument("--kind", choices=["all", "drafts", "memory"], default="all")
+    search_p.add_argument("--agent", help="Only this agent.")
+    search_p.add_argument("--account", help="Only this account.")
+    search_p.add_argument("--status", help="Draft status or memory outcome.")
+    search_p.add_argument("--limit", type=int, default=25)
+    search_p.add_argument("--json", action="store_true")
+    search_p.set_defaults(func=cmd_search)
+    renewals_p = sub.add_parser(
+        "renewals", help="Renewal calendar by month.")
+    renewals_p.add_argument("--months", type=int, default=6)
+    renewals_p.add_argument("--stub", action="store_true")
+    renewals_p.add_argument("--json", action="store_true")
+    renewals_p.set_defaults(func=cmd_renewals)
+    notif_p = sub.add_parser(
+        "notifications", help="Risk notifications: list, acknowledge.")
+    notif_p.add_argument("action", choices=["list", "ack", "ack-all"])
+    notif_p.add_argument("item_id", nargs="?", help="Notification id, for ack.")
+    notif_p.add_argument("--json", action="store_true")
+    notif_p.set_defaults(func=cmd_notifications)
+    alerts_p = sub.add_parser(
+        "alerts",
+        help="Engagement-alert feeds (free per-account RSS, no keys).")
+    alerts_p.add_argument("action", choices=["list", "add", "remove", "check"])
+    alerts_p.add_argument("feed_id", nargs="?", help="Feed id, for remove.")
+    alerts_p.add_argument("--account", help="Account name, for add.")
+    alerts_p.add_argument("--url", help="Feed RSS/Atom URL, for add.")
+    alerts_p.add_argument(
+        "--kind", choices=["google-alerts", "talkwalker", "rss"],
+        default="rss")
+    alerts_p.add_argument("--json", action="store_true")
+    alerts_p.set_defaults(func=cmd_alerts)
+    qbr_p = sub.add_parser(
+        "qbr", help="Export an approved QBR draft as a branded PDF.")
+    qbr_p.add_argument("action", choices=["export"])
+    qbr_p.add_argument("item_id", help="Approved qbr-builder draft id.")
+    qbr_p.add_argument("--out", help="Output path (default qbr-<account>-<date>.pdf).")
+    qbr_p.add_argument("--stub", action="store_true")
+    qbr_p.set_defaults(func=cmd_qbr)
     return parser
+
 
 
 def _apply_pending_update() -> str | None:

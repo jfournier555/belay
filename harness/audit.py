@@ -27,6 +27,12 @@ import os
 from datetime import datetime, timezone
 
 DECISIONS = ("approved", "edited", "rejected")
+# Export events share the log (v0.20.11 Phase B): a QBR PDF export
+# is recorded with decision "qbr_exported", identifiers only, so
+# "who exported which approved draft" has the same answer surface
+# as "who approved it". record() still validates approval
+# decisions only; record_export() is the export path.
+EXPORT_DECISION = "qbr_exported"
 
 
 def _now_iso() -> str:
@@ -76,6 +82,29 @@ class AuditLog:
         entry = {
             "timestamp": _now_iso(),
             "decision": decision,
+            "actor": actor,
+            "user": os.environ.get("BELAY_ACTOR") or _os_user(),
+            "draft_id": getattr(item, "id", ""),
+            "agent": getattr(item, "agent", ""),
+            "account": _account_from_job(getattr(item, "job", {}) or {}),
+            "has_note": bool(getattr(item, "note", None)),
+        }
+        directory = os.path.dirname(os.path.abspath(self.path))
+        os.makedirs(directory, exist_ok=True)
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        return entry
+
+    def record_export(self, item, actor: str = "dashboard") -> dict:
+        """Append one QBR-export entry for an approved draft.
+
+        Same identifier-only shape as a decision entry. Raises
+        OSError when the append fails; the export path treats that
+        as a failed export, never a silent unaudited one.
+        """
+        entry = {
+            "timestamp": _now_iso(),
+            "decision": EXPORT_DECISION,
             "actor": actor,
             "user": os.environ.get("BELAY_ACTOR") or _os_user(),
             "draft_id": getattr(item, "id", ""),

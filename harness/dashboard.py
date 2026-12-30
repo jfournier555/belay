@@ -43,7 +43,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 from . import AGENTS, __version__
 from .agents import _extract_account
@@ -73,6 +73,15 @@ from .llm import (
 )
 from .mcp_client import MCPClient, MCPServerStore
 from .memory import AccountMemory
+from .notifications import (
+    AlertFeedStore,
+    NotificationStore,
+    check_alert_feeds,
+    notify_from_sweep,
+)
+from .qbr_pdf import QBRExportRefused, export_qbr_pdf, qbr_filename
+from .renewals import build_calendar
+from .search import search_stores
 from .paths import cli_invocation
 from .prompt import run_prompt
 from .registry import ToolRegistry
@@ -214,7 +223,7 @@ def source_statuses(config: Config) -> list[dict]:
 
 
 def agent_states(queue: ApprovalQueue) -> list[dict]:
-    """Right rail: the 28 agents.
+    """Right rail: the 29 agents.
 
     Last-run state comes from the queue: the newest draft each agent
     produced, and when. An agent with no drafts has never run.
@@ -531,6 +540,68 @@ def sweep_view(store: SweepStore) -> dict:
     return store.load()
 
 
+def _notifications_view(config: Config) -> dict:
+    store = NotificationStore(config.notifications_file)
+    return {"digest": store.digest(), "open": store.list_open()[:50]}
+
+
+def renewals_view(
+    registry: ToolRegistry, config: Config, today: date | None = None,
+    months: int = 6,
+) -> dict:
+    """Renewal calendar (Phase B): month buckets from the book.
+
+    Rows come from the book query (renewal-type opportunities);
+    when that yields nothing (CSV book, no Salesforce), the CSV
+    accounts' renewal dates fill in, so the demo book calendars
+    too. Gaps are named, dates are calendar dates (no timezone
+    shift, harness/renewals.py).
+    """
+    today = today or date.today()
+    renewal_types = _renewal_types(config)
+    gaps: list[str] = []
+    opps, load_gaps = _load_book_opps(registry)
+    rows = [
+        {
+            "account": opp["account_name"],
+            "date": opp["close_date"].isoformat() if opp["close_date"] else None,
+            "amount": opp["amount"],
+            "stage": opp["stage"],
+            "type": opp["type"],
+            "name": opp["name"],
+        }
+        for opp in opps
+        if opp["type"] in renewal_types
+    ]
+    if not rows:
+        from connectors.csv.tools import load_accounts
+
+        loaded = load_accounts(config)
+        for record in loaded["accounts"]:
+            rows.append({
+                "account": record.get("name"),
+                "date": record.get("renewal_date"),
+                "amount": _to_amount(record.get("arr")),
+                "stage": None,
+                "type": "Renewal",
+                "name": None,
+            })
+        if rows:
+            gaps.append(
+                "Calendar built from the CSV accounts file; the "
+                "Salesforce book query returned no renewals."
+            )
+        else:
+            gaps.extend(load_gaps)
+            gaps.extend(loaded["gaps"])
+    calendar = build_calendar(rows, today=today, months=months)
+    calendar["gaps"] = _dedup_gaps(gaps)
+    calendar["generated_at"] = datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    )
+    return calendar
+
+
 def build_state(
     queue: ApprovalQueue,
     config: Config,
@@ -567,6 +638,11 @@ def build_state(
         "escalations": escalations_view(escalations),
         "writeback": writeback_view(queue),
         "mcp_servers": mcp_servers_view(mcp_servers),
+        # Phase B: risk notifications (batched digest + open rows)
+        # and engagement-alert feed config. Read live from their
+        # stores on every state call, same as every other view.
+        "notifications": _notifications_view(config),
+        "alert_feeds": AlertFeedStore(config.alerts_file).list(),
         "stub_mode": config.stub_mode,
         # The LLM the header names: provider key, short display
         # label, and model. The header shows "· stub mode" when
@@ -2206,6 +2282,12 @@ def create_app(
         except Exception as exc:  # noqa: BLE001 - reported, never a stack trace
             raise HTTPException(status_code=500, detail=str(exc))
         SweepStore(cfg.sweep_file).save(result)
+        # Phase B: high-severity sweep rows become risk
+        # notifications, deduped in the store so a daily sweep
+        # refreshes instead of stacking.
+        result["notifications"] = notify_from_sweep(
+            NotificationStore(cfg.notifications_file), result
+        )
         return JSONResponse(result)
 
     @app.post("/api/approvals/{item_id}/approve")
@@ -2287,6 +2369,91 @@ def create_app(
                 detail="Escalation %s is already resolved" % record_id,
             )
         return JSONResponse(store.get(record_id).to_dict())
+
+
+    @app.get("/api/search")
+    def search_endpoint(
+        q: str = "", kind: str = "all", agent: str | None = None,
+        account: str | None = None, status: str | None = None,
+        limit: int = 25,
+    ) -> JSONResponse:
+        # Live-store search (Phase B): reads the queue and memory
+        # as they are now; no index to go stale.
+        return JSONResponse(search_stores(
+            get_queue(), get_memory(), q, kind=kind, agent=agent,
+            account=account, status=status, limit=limit,
+        ))
+
+    @app.get("/api/renewals")
+    def renewals_endpoint(months: int = 6) -> JSONResponse:
+        try:
+            return JSONResponse(
+                renewals_view(get_registry(), cfg, months=months)
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail=str(exc))
+
+    @app.post("/api/notifications/{item_id}/ack")
+    def ack_notification(item_id: str) -> JSONResponse:
+        item = NotificationStore(cfg.notifications_file).acknowledge(item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="Unknown notification")
+        return JSONResponse(item)
+
+    @app.post("/api/notifications/ack-all")
+    def ack_all_notifications() -> JSONResponse:
+        count = NotificationStore(cfg.notifications_file).acknowledge_all()
+        return JSONResponse({"acknowledged": count})
+
+    @app.post("/api/alerts")
+    def add_alert_feed(body: dict) -> JSONResponse:
+        try:
+            feed = AlertFeedStore(cfg.alerts_file).add(
+                str(body.get("account", "")), str(body.get("url", "")),
+                str(body.get("kind", "rss")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return JSONResponse(feed)
+
+    @app.delete("/api/alerts/{feed_id}")
+    def remove_alert_feed(feed_id: str) -> JSONResponse:
+        if not AlertFeedStore(cfg.alerts_file).remove(feed_id):
+            raise HTTPException(status_code=404, detail="Unknown alert feed")
+        return JSONResponse({"removed": feed_id})
+
+    @app.post("/api/alerts/check")
+    def check_alerts_endpoint() -> JSONResponse:
+        # Fetch each configured free feed once; new items become
+        # deduped engagement notifications. On demand only.
+        return JSONResponse(check_alert_feeds(
+            AlertFeedStore(cfg.alerts_file),
+            NotificationStore(cfg.notifications_file),
+        ))
+
+    @app.get("/api/approvals/{item_id}/qbr.pdf")
+    def qbr_pdf_endpoint(item_id: str) -> Response:
+        # One-click QBR PDF (Phase B). The gate lives in
+        # export_qbr_pdf: approved qbr-builder drafts only, audit
+        # entry appended before the bytes come back. A refusal is
+        # a 409 with the reason, nothing written.
+        item = get_queue().get(item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="Unknown approval item")
+        try:
+            pdf = export_qbr_pdf(
+                item, get_registry(), AuditLog(cfg.audit_file),
+                actor="dashboard",
+            )
+        except QBRExportRefused as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        return Response(
+            content=pdf, media_type="application/pdf",
+            headers={
+                "Content-Disposition":
+                    'attachment; filename="%s"' % qbr_filename(item)
+            },
+        )
 
     @app.post("/api/demo/seed")
     def seed_demo_endpoint() -> JSONResponse:

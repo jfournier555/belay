@@ -1,6 +1,6 @@
 # Belay
 
-**A sales co-pilot.** Current version: **v0.20.10** (v0.20.11 Phase A agent hardening on main, unreleased), 28 agents, 10 connectors, 1624 tests, 1621 passing and 3 skipped pending workflow scope.
+**A sales co-pilot.** Current version: **v0.20.10** (v0.20.11 Phase A agent hardening and Phase B capability on main, unreleased), 29 agents, 10 connectors.
 
 ![Belay: A sales co-pilot. You pilot, Belay drafts with sources, nothing leaves without approval. Red rock mountains at golden hour.](assets/belay-banner.jpg)
 
@@ -78,7 +78,7 @@ Then run the first-run wizard. It asks one question with two answers:
 .venv/bin/python -m harness.run setup
 ```
 
-1. **Fill with Demo data?** Seeds the stores with a fictional 10-account book across health states (healthy, at-risk, champion departed, expansion-ready, renewals in about 30/60/90 days): 40 drafts from all 28 agents at varying degrees of usage (6 approved, 3 edited, 2 rejected, 29 pending), the approved Monday brief (portfolio digest) as the centerpiece, a champion-departure scenario, an edit correction recorded as memory with a follow-up draft that uses it, 11 memory records, 2 schedules, and 1 open escalation, so the dashboard shows a lived-in harness instead of empty views. Core drafts are generated through Ollama when it is reachable (real responses); otherwise they are stub-labeled and the output says so plainly. Showcase drafts for the remaining agents are seeded demo content, labeled in the draft, with no LLM call, so seeding stays fast. Refuses to seed over real data without explicit confirmation; clear it anytime with `python -m harness.run setup --clear-demo`.
+1. **Fill with Demo data?** Seeds the stores with a fictional 10-account book across health states (healthy, at-risk, champion departed, expansion-ready, renewals in about 30/60/90 days): 41 drafts from all 29 agents at varying degrees of usage (6 approved, 3 edited, 2 rejected, 30 pending), the approved Monday brief (portfolio digest) as the centerpiece, a champion-departure scenario, an edit correction recorded as memory with a follow-up draft that uses it, 11 memory records, 2 schedules, and 1 open escalation, so the dashboard shows a lived-in harness instead of empty views. Core drafts are generated through Ollama when it is reachable (real responses); otherwise they are stub-labeled and the output says so plainly. Showcase drafts for the remaining agents are seeded demo content, labeled in the draft, with no LLM call, so seeding stays fast. Refuses to seed over real data without explicit confirmation; clear it anytime with `python -m harness.run setup --clear-demo`.
 2. **Run Setup Wizard?** Walks the LLM provider choice plus the ten connectors (Salesforce, Slack, Gong, HubSpot, Gmail, Zoom, Zendesk, Linear, Google Calendar, CSV), writes them to `.env` preserving existing entries, and verifies each one live where a check exists. Secrets are never printed.
 
 ### The LLM: Ollama is the default
@@ -181,7 +181,7 @@ python -m harness.run run --text "draft a renewal plan for Acme Corp" --stub
 # HARNESS_LOADED_HOURLY_RATE in the environment.
 python -m harness.run run --agent value-finder --account "Acme Corp" --stub --hourly-rate 150 --hours-saved 10 --show
 
-# See the twenty-eight agents and the registered tools.
+# See the twenty-nine agents and the registered tools.
 python -m harness.run agents
 python -m harness.run tools
 
@@ -219,7 +219,7 @@ Then run without `--stub`:
 python -m harness.run run --agent renewal-desk --account "Acme Corp"
 ```
 
-## The twenty-eight agents
+## The twenty-nine agents
 
 Each agent owns one job, not a schedule. Cadence is the scheduler,
 a separate architecture piece.
@@ -254,6 +254,7 @@ a separate architecture piece.
 | health-drop-diagnosis | implemented | Diagnoses why an account's health score dropped: traces the drop back to the signal that caused it and names the fix. |
 | customer-health-review | implemented | Runs a periodic health review on an account: scores it, flags what changed since the last review, and names the next actions. |
 | churn-save-plan | implemented | Builds the save plan for an account at churn risk: the outreach sequence, the escalation path, and the win-back offer. |
+| outbound-sequence | implemented | Drafts a four-touch outbound sequence for an existing account (reason, bump, channel switch, breakup) with a harness cadence table and stop conditions. Nothing sends without approval; each touch goes by hand. |
 
 ## Composition
 
@@ -490,7 +491,7 @@ session, calls the tool, and closes it.
 
 The other direction from the MCP client (v0.19.0): Belay itself is an
 MCP server, so any MCP-capable client can call Belay's agents as tools.
-The client lists the twenty-eight agents, runs one for an account, and
+The client lists the twenty-nine agents, runs one for an account, and
 works the approval queue. Agent runs draft into the queue only; a
 human approves before anything leaves, exactly as the CLI does. A
 write draft executes only through the approval choke point, once per
@@ -583,31 +584,48 @@ token panel. The ledger reports calls and tokens only.
 
 ## Dashboard
 
-The dashboard is the UI the CSM operates from. It is the single
-interface for the whole harness: eight views over the live store
-files, all numbers from real harness state, nothing invented.
+The dashboard is the UI the CSM operates from, in seller language:
+Today, Needs You, Book, Renewals, Alerts, Search, Ask, Memory,
+Schedules, Escalations, CRM updates, MCP servers, Agents, Settings,
+Help. All numbers come from real harness state, nothing invented.
+Nothing sends without you.
 
-- **Overview:** the queue stat strip (accounts watched, at-risk
-  drafts, drafts ready, advocates found) plus the harness beyond the
-  queue (open escalations, due schedules, accounts with memory, write
-  drafts pending), sources, event log, token budget, and the risk
-  sweep: the whole book ranked by risk-watcher's signals (severity,
-  then renewal proximity), with a Run sweep button. A sweep runs on
-  demand, never on page load, so the 30-second state poll stays fast.
-- **Queue:** every draft with its completeness check and source
-  links; approve, edit, and reject call the same approval queue the
-  CLI uses, and an edit is recorded as memory with the correction.
+- **Today:** the stat strip (accounts watched, at-risk drafts,
+  drafts ready, advocates found) plus open escalations, due
+  schedules, accounts with memory, write drafts pending, sources,
+  activity, token use under Activity detail, and the risk sweep:
+  the whole book ranked by risk-watcher's signals (severity, then
+  renewal proximity), with a Run sweep button. A sweep runs on
+  demand, never on page load, so the 30-second state poll stays
+  fast. High-severity sweep rows become risk notifications.
+- **Needs You:** every draft with a plain summary first, its checks
+  one tap away (pass/fail counts always visible), unknowns, and
+  source links; approve, edit, and reject call the same approval
+  queue the CLI uses, and an edit is recorded as memory with the
+  correction. An approved QBR draft exports as a branded PDF
+  (key figures pulled at export time, citations and sources
+  listed, export recorded in the audit log; pending, edited, and
+  rejected drafts refuse).
+- **Renewals:** the renewal calendar by month, overdue first, with
+  next 30/60/90-day windows. Dates are calendar dates, never
+  timezone-shifted; a missing amount is unknown, never guessed.
+- **Alerts:** risk notifications and engagement alerts, batched by
+  account and deduped so repeats refresh one row instead of
+  stacking. Engagement feeds are free per-account Google Alerts /
+  Talkwalker / RSS URLs, no keys, fetched only on demand.
+- **Search:** drafts and memory, searched live from the stores.
+  There is no index to go stale.
 - **Memory:** per-account records, newest first, with the correction
   on edited drafts; forget one account from here.
 - **Schedules:** every schedule with its next run time and last-run
   state; add and remove from here.
 - **Escalations:** every escalation record with its state; resolve
   one from here, with a note.
-- **Write-back:** write drafts with their plan and, once approved,
+- **CRM updates:** write drafts with their plan and, once approved,
   what applied, op by op.
 - **MCP servers:** configured external servers; add and remove from
   here, and probe one to list its tools or see why it is unreachable.
-- **Agents:** the twenty-eight agents, one line each, with last-run state.
+- **Agents:** the twenty-nine agents, one line each, with last-run state.
 
 When a store is empty the view says so; a missing or corrupt store
 file renders as an empty view, never a crash. Everything is a draft
@@ -690,18 +708,18 @@ in-process connector tools.
 
 ## What is real vs scaffolded
 
-**Real, tested (1,520 unit tests; 1,517 passing, 3 skipped pending workflow scope):**
+**Real, tested (1,643 tests; 1,640 passing, 3 skipped pending workflow scope):**
 - Router (explicit, keyword, small-model LLM, default), tool registry
   (summary-first), approval queue (file-backed, persists), token budget,
   stub LLM, OpenAI-compatible LLM client (tested with a mocked transport).
-- All twenty-eight agents, end to end, in stub mode: renewal desk, briefer,
+- All twenty-nine agents, end to end, in stub mode: renewal desk, briefer,
   expansion spotter, onboarding guide, scout, qbr builder, advocate
   finder, voice of customer, value finder, Salesforce updater, risk
   watcher, escalation manager, competitive defense, stakeholder
   mapper, case triage, champion change, handoff, adoption gaps, call recap and commitments,
   trust repair, ebr prep, churn post-mortem, inbox triage, portfolio
   digest, at-risk report, health-drop diagnosis, customer health
-  review, and churn save plan.
+  review, churn save plan, and outbound sequence.
 - Write-back: the updater agent drafts changes with a harness-computed
   dry-run preview; only an approved write draft executes, exactly once
   per change, and rejected drafts never execute; stub writes simulate
@@ -712,10 +730,10 @@ in-process connector tools.
   confidence floor that asks a clarifying question when a request ties
   between agents instead of guessing, with an Ask more / Balanced /
   Ask less setting (Balanced default); a required-sources contract
-  (the five core agents in v0.20.10, all 28 agents in unreleased
-  v0.20.11 Phase A), where a missing required input surfaces as an
+  (the five core agents in v0.20.10, all agents in unreleased
+  v0.20.11; outbound-sequence carries the contract from day one), where a missing required input surfaces as an
   unknown question in the draft, the proof checklist, and the approval
-  queue, never filler; and `belay eval`, 38 golden cases (15 core,
+  queue, never filler; and `belay eval`, 39 golden cases (15 core,
   one missing-input case for each other agent) against the demo book
   plus routing calibration checks, deterministic only, no LLM judge.
   Phase A also resolves router keyword ownership ("save plan",
@@ -730,6 +748,31 @@ in-process connector tools.
   the stub model and prove harness plumbing, not real-model writing
   quality; a hosted provider shows ready on configuration alone and is
   not live-verified.
+- Capability (unreleased v0.20.11 Phase B): live-store search across
+  drafts and memory (dashboard and `belay search`, no index);
+  renewal calendar by month with overdue and 30/60/90-day windows
+  (dashboard and `belay renewals`); one-click branded QBR PDF from
+  an approved qbr-builder draft only, key figures auto-pulled at
+  export time, citations and sources listed, every export appended
+  to the audit log, refusals write and audit nothing; risk
+  notifications from the sweep (high severity by default, deduped,
+  batched by account, acknowledged items reopen after a 7-day
+  cooldown) and free per-account engagement-alert feeds (Google
+  Alerts / Talkwalker / RSS URLs, no keys, fetched on demand,
+  deduped by item); the outbound-sequence agent (roster 29, with
+  required-inputs contract and eval case from day one); PyPI
+  packaging metadata and package data verified by building a wheel
+  locally (not published); seller-language dashboard (Today, Needs
+  You, Book), plain summary first on draft cards with checks
+  expandable, warm dark theme, mobile layout with sticky
+  Approve/Edit/Reject. Limits: search is a linear scan of local
+  stores, sized for one seller's book; the QBR PDF is stdlib
+  typography, no charts, non-Latin-1 characters render as "?";
+  notifications cap at 500 rows (acknowledged history drops
+  first); alert feeds check only when asked, there is no
+  background polling; connectors remain not live-verified, so KPI
+  pulls and calendar rows are only as real as the configured
+  source (stub or CSV in the demo).
 - Proof checklist: every agent self-checks its draft against a "done"
   checklist before queueing, and every draft carries clickable deep
   links to the records it cites; failures are flagged in the draft

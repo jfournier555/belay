@@ -110,7 +110,7 @@ class TestAgentStates(unittest.TestCase):
 
     def test_twenty_agents_including_value_finder(self):
         states = agent_states(self.queue)
-        self.assertEqual(len(states), 28)
+        self.assertEqual(len(states), 29)
         names = [s["name"] for s in states]
         self.assertIn("value-finder", names)
         self.assertIn("salesforce-updater", names)
@@ -213,8 +213,8 @@ class TestDashboardApp(unittest.TestCase):
         res = self.client.get("/")
         self.assertEqual(res.status_code, 200)
         self.assertIn("Belay", res.text)
-        self.assertIn("Everything is a draft until I say send.", res.text)
-        self.assertIn("Approval queue", res.text)
+        self.assertIn("Nothing sends without you.", res.text)
+        self.assertIn("Needs You", res.text)
 
     def test_index_renders_llm_header_code(self):
         # The header carries the LLM ready indicator (v0.20.10):
@@ -238,7 +238,7 @@ class TestDashboardApp(unittest.TestCase):
         state = res.json()
         self.assertEqual(state["stats"]["drafts_ready"], 3)
         self.assertEqual(state["stats"]["accounts_watched"], 2)
-        self.assertEqual(len(state["agents"]), 28)
+        self.assertEqual(len(state["agents"]), 29)
         self.assertEqual(len(state["queue"]), 3)
         first = state["queue"][0]
         # Links ride along in the state; no aggregate proof score does.

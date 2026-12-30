@@ -144,6 +144,14 @@ Environment variables:
                              estimated). Default: usage.json with the
                              other stores. HARNESS_USAGE_FILE is
                              accepted as an alias.
+    BELAY_NOTIFICATIONS_FILE
+                             Path to the risk-notification JSON file
+                             (v0.20.11 Phase B). Default:
+                             notifications.json with the other stores.
+    BELAY_ALERTS_FILE        Path to the engagement-alert feed
+                             config JSON file (per-account Google
+                             Alerts / Talkwalker / RSS URLs, no
+                             keys). Default: alerts.json.
     BELAY_ROUTER_ASK_PRESET  How readily the router asks a clarifying
                              question instead of guessing an agent
                              when keyword evidence is contested:
@@ -319,6 +327,9 @@ class Config:
     escalations_file: str = "escalations.json"
     sweep_file: str = "sweep.json"
     audit_file: str = "audit.jsonl"
+    # Risk notifications + engagement alerts (v0.20.11 Phase B).
+    notifications_file: str = "notifications.json"
+    alerts_file: str = "alerts.json"
     token_budget_per_job: int = 8000
     loaded_hourly_rate: float | None = None
     csv_accounts_file: str | None = None
@@ -425,6 +436,13 @@ class Config:
             ),
             audit_file=os.environ.get(
                 "HARNESS_AUDIT_FILE", default_store_path("audit.jsonl")
+            ),
+            notifications_file=os.environ.get(
+                "BELAY_NOTIFICATIONS_FILE",
+                default_store_path("notifications.json"),
+            ),
+            alerts_file=os.environ.get(
+                "BELAY_ALERTS_FILE", default_store_path("alerts.json")
             ),
             token_budget_per_job=int(
                 os.environ.get("HARNESS_TOKEN_BUDGET", "8000")

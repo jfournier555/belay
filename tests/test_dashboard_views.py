@@ -420,14 +420,17 @@ class DashboardViewsTestCase(unittest.TestCase):
         res = self.client.get("/")
         self.assertEqual(res.status_code, 200)
         for label in (
-            "Overview",
+            "Today",
             "Memory",
             "Schedules",
             "Escalations",
-            "Write-back",
+            "CRM updates",
             "MCP servers",
             "Agents",
-            "Approval queue",
+            "Needs You",
+            "Renewals",
+            "Alerts",
+            "Search",
         ):
             self.assertIn(label, res.text)
 
