@@ -842,7 +842,15 @@ class TestCallRecapRuns(unittest.TestCase):
         self.assertIn("call: none found", draft.text)
         self.assertIn("No calls or recordings found", draft.text)
         self.assertIn("No commitments found in this call's material.", draft.text)
-        self.assertTrue(all(p["passed"] for p in draft.proof))
+        # No call tools registered: the required-inputs contract
+        # (v0.20.11) asks for the call records instead of passing.
+        self.assertEqual(
+            [u["label"] for u in draft.unknowns], ["Call records"]
+        )
+        failed = [p["label"] for p in draft.proof if not p["passed"]]
+        self.assertEqual(
+            failed, ["Required inputs gathered or asked as unknowns"]
+        )
 
     def test_no_calls_skips_the_model_call(self):
         # The model cannot recap a call that does not exist: with no
@@ -867,7 +875,10 @@ class TestCallRecapRuns(unittest.TestCase):
             draft.text,
         )
         self.assertIn("call: none found", draft.text)
-        self.assertTrue(all(p["passed"] for p in draft.proof))
+        failed = [p["label"] for p in draft.proof if not p["passed"]]
+        self.assertEqual(
+            failed, ["Required inputs gathered or asked as unknowns"]
+        )
 
     def test_composed_path_carries_commitments_over(self):
         path = _temp_queue_path()

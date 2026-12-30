@@ -8,6 +8,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
     _gather_with_results,
@@ -138,6 +139,11 @@ class InboxTriageAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Inbox messages', ('gmail_search_messages',), 'What messages are waiting in the inbox?'),
+        RequiredSource('Open support records', ('salesforce_list_cases', 'zendesk_list_tickets'), 'What open cases do these messages belong to?'),
     ]
 
     def run(self, job, registry, llm, budget):

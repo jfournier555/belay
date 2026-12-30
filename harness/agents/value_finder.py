@@ -8,6 +8,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
     _gather_with_results,
@@ -93,6 +94,12 @@ class ValueFinderAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Opportunities', ('salesforce_list_opportunities',), 'What realized and unrealized amounts are on record?'),
+        RequiredSource('Open support cases', ('salesforce_list_cases',), 'What open cases offset the value story?'),
+        RequiredSource('Value signals', ('slack_search_messages',), 'What signals show time or money saved?'),
     ]
 
     def run(self, job, registry, llm, budget):

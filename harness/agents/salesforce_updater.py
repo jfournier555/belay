@@ -9,6 +9,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
     _gather_with_results,
@@ -76,6 +77,11 @@ class SalesforceUpdaterAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Opportunities', ('salesforce_list_opportunities',), 'Which opportunity would this change touch?'),
+        RequiredSource('Open support cases', ('salesforce_list_cases',), 'What open cases bear on this change?'),
     ]
 
     def run(self, job, registry, llm, budget):

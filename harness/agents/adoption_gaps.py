@@ -8,6 +8,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _adoption_gaps,
     _adoption_usage,
     _build_prompt,
@@ -204,6 +205,12 @@ class AdoptionGapsAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Opportunities and seats', ('salesforce_list_opportunities',), 'What was bought: seats, features, and teams?'),
+        RequiredSource('Open support cases', ('salesforce_list_cases',), 'What support cases show where adoption is stuck?'),
+        RequiredSource('Usage signals', ('slack_search_messages', 'gmail_search_messages'), 'What usage signals show who is and is not using it?'),
     ]
 
     def run(self, job, registry, llm, budget):

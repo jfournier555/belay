@@ -10,6 +10,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _compose_sources,
     _extract_account,
@@ -492,6 +493,12 @@ class CaseTriageAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Open cases', ('salesforce_list_cases',), 'What cases are open and waiting?'),
+        RequiredSource('Support tickets', ('zendesk_list_tickets',), 'What tickets are open and waiting?'),
+        RequiredSource('Engineering issues', ('linear_list_issues',), 'What engineering issues sit behind these cases?'),
     ]
 
     def run(self, job, registry, llm, budget):

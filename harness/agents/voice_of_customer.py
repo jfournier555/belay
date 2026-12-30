@@ -8,6 +8,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
     _gather,
@@ -74,6 +75,12 @@ class VoiceOfCustomerAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Support cases', ('salesforce_list_cases',), 'What feature requests and pain points sit in support cases?'),
+        RequiredSource('Support tickets', ('zendesk_list_tickets',), 'What feature requests and pain points sit in tickets?'),
+        RequiredSource('Customer chat signals', ('slack_search_messages',), 'What feedback has the customer voiced in chat?'),
+        RequiredSource('Call records', ('gong_search_transcripts', 'zoom_search_transcripts'), 'What feedback came up on calls?'),
     ]
 
     def run(self, job, registry, llm, budget):

@@ -1,7 +1,9 @@
-"""Tests for the eval harness lite (v0.20.10).
+"""Tests for the eval harness lite (v0.20.10, widened v0.20.11).
 
-Golden cases for the five core agents, three scenarios each from
-the demo book, deterministic checks only, no LLM judge. The
+Golden cases for every agent: three scenarios each for the five
+core agents, one missing-input scenario for each of the other
+twenty-three, from the demo book, deterministic checks only, no
+LLM judge. The
 suite pins that the cases pass, that a deliberately wrong case
 fails (the checks have teeth), and that `belay eval` exits 0
 with a readable report and a JSON form.
@@ -26,12 +28,22 @@ from harness.run import main
 
 class TestGoldenCases(unittest.TestCase):
     def test_three_cases_per_core_agent(self):
-        self.assertEqual(len(GOLDEN_CASES), 15)
+        self.assertEqual(len(GOLDEN_CASES), 38)
         for agent in CORE_AGENTS:
             cases = [c for c in GOLDEN_CASES if c.agent == agent]
             self.assertEqual(len(cases), 3, agent)
             # One scenario per agent removes a required input (or
             # the champion identity), so unknowns are exercised.
+            self.assertTrue(
+                any(c.expected_unknowns for c in cases), agent
+            )
+
+    def test_every_agent_has_a_missing_input_case(self):
+        from harness.agents import AGENTS
+
+        for agent in AGENTS:
+            cases = [c for c in GOLDEN_CASES if c.agent == agent]
+            self.assertTrue(cases, agent)
             self.assertTrue(
                 any(c.expected_unknowns for c in cases), agent
             )
@@ -46,7 +58,7 @@ class TestGoldenCases(unittest.TestCase):
         ]
         self.assertEqual(failures, [])
         self.assertEqual(report["passed"], report["total"])
-        self.assertEqual(report["total"], 20)  # 15 golden + 5 routing
+        self.assertEqual(report["total"], 43)  # 38 golden + 5 routing
 
     def test_agent_filter_runs_only_that_agent(self):
         report = run_evals(agent="briefer")
@@ -82,7 +94,7 @@ class TestEvalCli(unittest.TestCase):
             code = main(["eval"])
         self.assertEqual(code, 0)
         text = out.getvalue()
-        self.assertIn("20/20 cases passed", text)
+        self.assertIn("43/43 cases passed", text)
         self.assertIn("PASS risk-ember", text)
         self.assertIn("not a grade of real-model prose", text)
 

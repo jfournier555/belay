@@ -1428,8 +1428,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
-    """Golden-case evals (v0.20.10): the five core agents against
-    the demo book, deterministic checks only, stub model. Exit
+    """Golden-case evals (v0.20.10, all agents since v0.20.11
+    Phase A) against the demo book, deterministic checks only,
+    stub model. Exit
     code is 1 when any case fails, 0 otherwise. This proves the
     harness plumbing (gather, citations, unknowns, approval
     gate); it does not grade a real model's prose."""
@@ -1600,9 +1601,9 @@ def build_parser() -> argparse.ArgumentParser:
     doctor_p.set_defaults(func=cmd_doctor)
     eval_p = sub.add_parser(
         "eval",
-        help="Run the golden-case evals for the core agents (deterministic, demo book). Exit code reflects failures.",
+        help="Run the golden-case evals for all agents (deterministic, demo book). Exit code reflects failures.",
     )
-    eval_p.add_argument("--agent", help="Only this core agent's cases.")
+    eval_p.add_argument("--agent", help="Only this agent's cases.")
     eval_p.add_argument("--json", action="store_true", help="Print the report as JSON.")
     eval_p.set_defaults(func=cmd_eval)
     return parser

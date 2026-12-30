@@ -8,6 +8,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _SENIOR_TITLE_WORDS,
     _build_prompt,
     _compose_sources,
@@ -291,6 +292,12 @@ class StakeholderMapperAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Customer email', ('gmail_search_messages',), 'Who emails, and about what?'),
+        RequiredSource('Call records', ('gong_list_calls', 'gong_search_transcripts', 'zoom_list_recordings', 'zoom_search_transcripts'), 'Who shows up on calls, and in what role?'),
+        RequiredSource('Customer chat signals', ('slack_search_messages',), 'Who is active in customer chat?'),
     ]
 
     def run(self, job, registry, llm, budget):

@@ -1,6 +1,6 @@
 # Belay
 
-**A sales co-pilot.** Current version: **v0.20.10**, 28 agents, 10 connectors, 1610 tests, 1607 passing and 3 skipped pending workflow scope.
+**A sales co-pilot.** Current version: **v0.20.10** (v0.20.11 Phase A agent hardening on main, unreleased), 28 agents, 10 connectors, 1624 tests, 1621 passing and 3 skipped pending workflow scope.
 
 ![Belay: A sales co-pilot. You pilot, Belay drafts with sources, nothing leaves without approval. Red rock mountains at golden hour.](assets/belay-banner.jpg)
 
@@ -711,12 +711,19 @@ in-process connector tools.
   unknown or stub, light probe, no generation call); a router
   confidence floor that asks a clarifying question when a request ties
   between agents instead of guessing, with an Ask more / Balanced /
-  Ask less setting (Balanced default); a required-sources contract for
-  the five core agents, where a missing required input surfaces as an
+  Ask less setting (Balanced default); a required-sources contract
+  (the five core agents in v0.20.10, all 28 agents in unreleased
+  v0.20.11 Phase A), where a missing required input surfaces as an
   unknown question in the draft, the proof checklist, and the approval
-  queue, never filler; and `belay eval`, 15 golden cases for the core
-  agents against the demo book plus routing calibration checks,
-  deterministic only, no LLM judge. Limits: the router floor is
+  queue, never filler; and `belay eval`, 38 golden cases (15 core,
+  one missing-input case for each other agent) against the demo book
+  plus routing calibration checks, deterministic only, no LLM judge.
+  Phase A also resolves router keyword ownership ("save plan",
+  "business review", "stakeholder", "at-risk" have one owner each),
+  gives the five thin agents harness-computed evidence blocks, brings
+  the escalation-manager proof checklist to core parity, and composes
+  the portfolio digest from prior risk/health drafts when they exist.
+  Limits: the router floor is
   keyword-margin based and crude, it stops tied guesses and does not
   prove the chosen agent is right; the required-inputs check proves a
   source was gathered, not that it was fresh or complete; evals run on

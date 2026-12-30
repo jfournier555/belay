@@ -28,21 +28,20 @@ Confidence floor calibration (v0.20.10), measured on the eval golden
 prompts in harness/evals.py (15 clear prompts, 3 per core agent,
 plus ambiguous prompts; scores are top-runner-up keyword hits):
 
-- Clear prompts are usually margin 1: 11 of 15. Seven are
-  uncontested 1-0 ("check the risk on Ember Financial",
-  "draft a qbr for Beacon Health"); four are contested 2-1, where
-  the runner-up hit is a generic overlapping keyword ("early
-  warning risk brief" scores risk-watcher 2, briefer 1 on "brief";
-  "the champion left, find a successor" scores champion-change 2,
-  advocate-finder 1 on "champion"; "quarterly business review"
-  scores qbr-builder 2, ebr-prep 1). The rest are margin 2 (2-0,
-  3-1) and margin 3 (3-0).
+- Clear prompts are usually margin 1 or uncontested. Keyword
+  ownership (v0.20.11) removed the shared phrases ("save plan",
+  "business review", "stakeholder", "at-risk") and longer phrase
+  matches suppress shorter overlapping claims, so "quarterly
+  business review" is qbr-builder 2-0 and "the champion left,
+  find a successor" is champion-change 2-0. Contested 2-1 clear
+  prompts remain where the runner-up hit is a generic keyword
+  ("early warning risk brief" scores risk-watcher 2, briefer 1
+  on "brief").
 - Ambiguous prompts tie: "renewal risk for Acme Corp" is 1-1,
   "renewal risk brief for Acme Corp" is 1-1-1 (margin 0,
   contested). A contested 2-1 can also be genuinely ambiguous
   ("meeting prep for the renewal": briefer 2, renewal-desk 1), but
-  it is indistinguishable by margin from the four clear 2-1
-  prompts above, so asking on every contested margin-1 prompt by
+  it is indistinguishable by margin from clear 2-1 prompts, so asking on every contested margin-1 prompt by
   default would interrogate clear work. "help with Acme Corp"
   matches nothing at all (0-0): there is no candidate pair to ask
   about, only a generic question.
@@ -66,7 +65,7 @@ however small its score, because no other agent claimed the job):
   trade the user opts into.
 
 Honest limit: keyword margin is a crude signal. Generic keywords
-("brief", "champion", "business review") inflate runner-up scores,
+("brief", "champion") inflate runner-up scores,
 and a determined 5-4 prompt routes under Balanced. The floor stops
 the router guessing between tied agents; it does not prove the
 winner is right. The raw thresholds live here in code only; the
@@ -165,9 +164,24 @@ def _keyword_score(text: str, keywords: list[str]) -> int:
     lowered = text.lower()
     score = 0
     for kw in keywords:
-        pattern = r"\b" + re.escape(kw.lower()) + r"\b"
+        # A single-word keyword inside a hyphenated compound does
+        # not count: "risk" inside "at-risk" belongs to the agent
+        # that owns the compound phrase (keyword ownership,
+        # v0.20.11), not to every agent claiming the bare word.
+        pattern = r"(?<![\w-])" + re.escape(kw.lower()) + r"(?![\w-])"
         score += len(re.findall(pattern, lowered))
     return score
+
+
+def _keyword_spans(text: str, keywords: list[str]) -> list[tuple[int, int]]:
+    lowered = text.lower()
+    spans = []
+    for kw in keywords:
+        pattern = r"(?<![\w-])" + re.escape(kw.lower()) + r"(?![\w-])"
+        spans.extend(
+            (m.start(), m.end()) for m in re.finditer(pattern, lowered)
+        )
+    return spans
 
 
 def keyword_scores(
@@ -177,13 +191,34 @@ def keyword_scores(
     Ties break by agent name so the ranking (and the candidate
     list in a clarifying question) is deterministic. Only agents
     with at least one hit are returned. Public for the eval
-    harness's calibration checks."""
+    harness's calibration checks.
+
+    Keyword ownership (v0.20.11): a longer phrase match suppresses
+    a shorter overlapping match claimed by another agent, so
+    "at risk" scores for at-risk-report and the bare "risk" inside
+    it does not also score for risk-watcher. Overlapping matches
+    by the same agent both count, as before."""
     pool = agents if agents is not None else AGENTS
-    scores = {
-        name: _keyword_score(text, agent.keywords)
+    spans_by_agent = {
+        name: _keyword_spans(text, agent.keywords)
         for name, agent in pool.items()
         if agent.implemented
     }
+    scores = {}
+    for name, spans in spans_by_agent.items():
+        score = 0
+        for start, end in spans:
+            suppressed = any(
+                other != name
+                and o_start <= start
+                and end <= o_end
+                and (o_end - o_start) > (end - start)
+                for other, other_spans in spans_by_agent.items()
+                for o_start, o_end in other_spans
+            )
+            if not suppressed:
+                score += 1
+        scores[name] = score
     ranked = sorted(
         ((name, score) for name, score in scores.items() if score > 0),
         key=lambda kv: (-kv[1], kv[0]),

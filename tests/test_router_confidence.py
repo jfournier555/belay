@@ -50,14 +50,12 @@ class TestConfidenceFloor(unittest.TestCase):
             self.assertFalse(result.needs_clarification, preset)
 
     def test_clear_contested_2_1_routes_under_balanced(self):
-        # The four contested clear golden prompts: runner-up is a
+        # Contested clear golden prompts: runner-up is a
         # generic keyword overlap, margin 1. Balanced must not
         # interrogate clear work.
         cases = {
             "early warning risk brief for Ironpeak Manufacturing": "risk-watcher",
-            "the champion left Cascade Logistics, find a successor": "champion-change",
-            "champion departed, rebuild the relationship for Acme Corp": "champion-change",
-            "quarterly business review for Acme Corp": "qbr-builder",
+            "renewal contract expires, save the account Harbor Dental": "renewal-desk",
         }
         for text, agent in cases.items():
             ranked = keyword_scores(text)
@@ -163,3 +161,53 @@ class TestPresetPersistence(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestKeywordOwnership(unittest.TestCase):
+    """v0.20.11 Phase A: contested phrases have one owner each."""
+
+    def route(self, text):
+        return Router(ask_preset="balanced").route({"text": text})
+
+    def test_save_plan_belongs_to_churn_save_plan(self):
+        result = self.route("save plan for Acme Corp")
+        self.assertEqual(result.agent, "churn-save-plan")
+        self.assertFalse(result.needs_clarification)
+
+    def test_business_review_belongs_to_qbr_builder(self):
+        result = self.route("business review for Acme Corp")
+        self.assertEqual(result.agent, "qbr-builder")
+        result = self.route("quarterly business review for Acme Corp")
+        self.assertEqual(result.agent, "qbr-builder")
+        # Executive language still lands on ebr-prep.
+        result = self.route("executive business review for Acme Corp")
+        self.assertEqual(result.agent, "ebr-prep")
+
+    def test_stakeholder_belongs_to_stakeholder_mapper(self):
+        result = self.route("stakeholder for Acme Corp")
+        self.assertEqual(result.agent, "stakeholder-mapper")
+        self.assertFalse(result.needs_clarification)
+
+    def test_at_risk_belongs_to_at_risk_report(self):
+        for text in ("at-risk Acme Corp", "at risk Acme Corp"):
+            result = self.route(text)
+            self.assertEqual(result.agent, "at-risk-report", text)
+            self.assertFalse(result.needs_clarification, text)
+
+    def test_owned_phrases_are_not_shared_keywords(self):
+        from harness.agents import AGENTS
+
+        owners = {
+            "save plan": "churn-save-plan",
+            "business review": "qbr-builder",
+            "stakeholder": "stakeholder-mapper",
+            "at-risk": "at-risk-report",
+            "at risk": "at-risk-report",
+        }
+        for phrase, owner in owners.items():
+            claimants = [
+                name
+                for name, agent in AGENTS.items()
+                if phrase in agent.keywords
+            ]
+            self.assertEqual(claimants, [owner], phrase)

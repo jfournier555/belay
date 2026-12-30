@@ -8,11 +8,43 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
-    _gather,
+    _gather_with_results,
     _memory_context,
 )
+
+
+def _scout_block(results) -> str:
+    """Harness-computed scout tally: signals, meetings, opportunities,
+    and open cases counted from the records, so the draft's ranking
+    rests on counted evidence, not model impression."""
+    matches = (results.get("slack_search_messages") or {}).get("matches", []) or []
+    events = (results.get("gcal_list_events") or {}).get("events", []) or []
+    opps = (results.get("salesforce_list_opportunities") or {}).get(
+        "opportunities", []
+    ) or []
+    cases = (results.get("salesforce_list_cases") or {}).get("cases", []) or []
+    lines = ["Scout tally (harness-computed):"]
+    lines.append("- Recent signals gathered: %d Slack match(es)." % len(matches))
+    authors = sorted({str(m.get("author")) for m in matches if m.get("author")})
+    lines.append(
+        "- Signal authors: %s." % (", ".join(authors) if authors else "none")
+    )
+    lines.append("- Upcoming meetings gathered: %d." % len(events))
+    for event in events:
+        lines.append(
+            "  * %s at %s"
+            % (event.get("summary", "untitled"), event.get("start", "unknown"))
+        )
+    lines.append("- Opportunities on record: %d." % len(opps))
+    lines.append("- Open cases: %d." % len(cases))
+    lines.append(
+        "- Stakeholder and hiring findings above must name their "
+        "signal; a tally with no named signal is not a finding."
+    )
+    return "\n".join(lines)
 
 
 class ScoutAgent(Agent):
@@ -36,7 +68,6 @@ class ScoutAgent(Agent):
         "watch",
         "monitor",
         "flag",
-        "stakeholder",
         "hiring",
         "news",
     ]
@@ -62,6 +93,11 @@ class ScoutAgent(Agent):
             requires_links=True,
         ),
     ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Opportunities', ('salesforce_list_opportunities',), 'What opportunities frame the signals worth flagging?'),
+        RequiredSource('Recent signals', ('slack_search_messages',), 'What new signals have surfaced recently?'),
+    ]
 
     def run(self, job, registry, llm, budget):
         account = _extract_account(job)
@@ -72,7 +108,9 @@ class ScoutAgent(Agent):
             ("slack_search_messages", {"query": account, "limit": 5}),
             ("gcal_list_events", {"days": 7, "limit": 5, "account": account}),
         ]
-        context, sources, links = _gather(registry, calls, budget, job=job)
+        context, sources, links, results = _gather_with_results(
+            registry, calls, budget, job=job
+        )
         memory_text = _memory_context(job, account, budget)
         if memory_text:
             context["memory"] = memory_text
@@ -92,6 +130,7 @@ class ScoutAgent(Agent):
             "the context."
         )
         text = llm.complete(prompt, system=system)
+        text = text + "\n\n" + _scout_block(results)
         return self._finish(
             Draft(
                 text=text,

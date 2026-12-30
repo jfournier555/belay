@@ -9,6 +9,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _CALL_RECAP_SOURCE_AGENTS,
     _build_prompt,
     _compose_sources,
@@ -556,6 +557,11 @@ class CallRecapAndCommitmentsAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Call records', ('gong_list_calls', 'gong_get_call_summary', 'gong_search_transcripts', 'zoom_list_recordings', 'zoom_get_recording_summary', 'zoom_search_transcripts'), 'Which call should this recap cover?'),
+        RequiredSource('Open support records', ('salesforce_list_cases', 'zendesk_list_tickets'), 'What open cases did the call commit against?'),
     ]
 
     def run(self, job, registry, llm, budget):

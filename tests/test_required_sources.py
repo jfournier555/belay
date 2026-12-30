@@ -1,10 +1,11 @@
-"""Tests for the per-agent required-sources contract (v0.20.10).
+"""Tests for the per-agent required-sources contract (v0.20.10,
+all 28 agents since v0.20.11 Phase A).
 
-The five core agents declare the inputs they require. Gap
-detection is deterministic set membership over gathered sources:
-a missing required input surfaces as an unknown question in the
-draft text, a failed proof item, and the queue item's structured
-unknowns, never filler. Agents without a contract are unchanged.
+Every agent declares the inputs it requires. Gap detection is
+deterministic set membership over gathered sources: a missing
+required input surfaces as an unknown question in the draft
+text, a failed proof item, and the queue item's structured
+unknowns, never filler.
 """
 
 import os
@@ -65,8 +66,13 @@ class TestContractsDeclared(unittest.TestCase):
                 self.assertTrue(required.any_of, agent)
                 self.assertTrue(required.question.endswith("?"), agent)
 
-    def test_non_core_agent_has_no_contract(self):
-        self.assertEqual(AGENTS["advocate-finder"].required_sources, [])
+    def test_every_agent_declares_a_contract(self):
+        self.assertEqual(len(AGENTS), 28)
+        for name, agent in AGENTS.items():
+            self.assertTrue(agent.required_sources, name)
+            for required in agent.required_sources:
+                self.assertTrue(required.any_of, name)
+                self.assertTrue(required.question.endswith("?"), name)
 
     def test_missing_detection_is_set_membership(self):
         agent = AGENTS["briefer"]

@@ -269,7 +269,7 @@ class TestVoiceOfCustomerGathersZendesk(unittest.TestCase):
             if p["label"] == "Cites Zendesk tickets"
         ][0]
         self.assertTrue(zendesk_item["passed"])
-        self.assertEqual(len(draft.proof), 10)
+        self.assertEqual(len(draft.proof), 11)
         zendesk_links = [
             link
             for link in draft.links

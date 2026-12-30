@@ -550,3 +550,20 @@ class TestEscalationManagerRouting(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEscalationChecklistParity(unittest.TestCase):
+    """v0.20.11 Phase A: static checklist at core-agent parity."""
+
+    def test_static_checklist_covers_plan_sections(self):
+        labels = [item.label for item in AGENTS["escalation-manager"].proof_checklist]
+        self.assertEqual(len(labels), 9)
+        for expected in (
+            "Gives the escalation plan",
+            "Names who to loop in",
+            "States the ask",
+            "Drafts the exec update",
+            "Drafts the customer comms",
+            "States the fallback",
+        ):
+            self.assertIn(expected, labels)

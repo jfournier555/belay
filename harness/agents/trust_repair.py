@@ -9,6 +9,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _compose_sources,
     _escalation_store,
@@ -424,6 +425,12 @@ class TrustRepairAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Open support records', ('salesforce_list_cases', 'zendesk_list_tickets'), 'What support records document the trust hit?'),
+        RequiredSource('Opportunities', ('salesforce_list_opportunities',), 'What renewal does the trust hit put at risk?'),
+        RequiredSource('Recent customer signals', ('gmail_search_messages', 'gong_search_transcripts', 'zoom_search_transcripts', 'slack_search_messages'), 'What has the customer said since the trust hit?'),
     ]
 
     def run(self, job, registry, llm, budget):

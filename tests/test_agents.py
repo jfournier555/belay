@@ -160,7 +160,7 @@ class TestAgents(unittest.TestCase):
         self.assertIn("60 days", draft.text)
         # The proof checklist passes end to end in stub mode.
         self.assertTrue(draft.proof_passed)
-        self.assertEqual(len(draft.proof), 6)
+        self.assertEqual(len(draft.proof), 7)
 
     def test_voice_of_customer_runs_and_cites_sources(self):
         agent = AGENTS["voice-of-customer"]
@@ -188,7 +188,7 @@ class TestAgents(unittest.TestCase):
         self.assertIn("sentiment", draft.text)
         # The proof checklist passes end to end in stub mode.
         self.assertTrue(draft.proof_passed)
-        self.assertEqual(len(draft.proof), 10)
+        self.assertEqual(len(draft.proof), 11)
 
     def test_voc_keyword_routes(self):
         router = Router(agents=AGENTS, llm=None)
@@ -221,7 +221,7 @@ class TestAgents(unittest.TestCase):
         self.assertIn("influence", draft.text)
         # The proof checklist passes end to end in stub mode.
         self.assertTrue(draft.proof_passed)
-        self.assertEqual(len(draft.proof), 7)
+        self.assertEqual(len(draft.proof), 8)
 
     def test_build_prompt_states_the_instruction_hierarchy(self):
         # The shared grounding block tells the model the context is
@@ -308,7 +308,7 @@ class TestAgents(unittest.TestCase):
         self.assertIn("hiring", draft.text)
         # The proof checklist passes end to end in stub mode.
         self.assertTrue(draft.proof_passed)
-        self.assertEqual(len(draft.proof), 6)
+        self.assertEqual(len(draft.proof), 7)
 
     def test_scout_keyword_routes(self):
         router = Router(agents=AGENTS, llm=None)
@@ -318,7 +318,8 @@ class TestAgents(unittest.TestCase):
     def test_scout_proof_flags_missing_sources_when_budget_skips_tools(self):
         # Stub tool costs: account 58, opportunities 96, cases 90,
         # slack 153. A budget of 100 lets only the account call through,
-        # so the scout proof fails exactly the one source item.
+        # so the scout proof fails the opportunities source item and
+        # the required-inputs item (v0.20.11 contract).
         agent = AGENTS["scout"]
         draft = agent.run(
             {"account": "Acme Corp"},
@@ -329,8 +330,14 @@ class TestAgents(unittest.TestCase):
         self.assertEqual(draft.sources, ["salesforce_get_account"])
         self.assertFalse(draft.proof_passed)
         failed = [p for p in draft.proof if not p["passed"]]
-        self.assertEqual(len(failed), 1)
-        self.assertEqual(failed[0]["label"], "Names new opportunities")
+        self.assertEqual(len(failed), 2)
+        self.assertEqual(
+            {p["label"] for p in failed},
+            {
+                "Names new opportunities",
+                "Required inputs gathered or asked as unknowns",
+            },
+        )
 
     def test_onboarding_keyword_routes(self):
         router = Router(agents=AGENTS, llm=None)
@@ -534,3 +541,47 @@ class TestProofChecklist(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestThinAgentComputedBlocks(unittest.TestCase):
+    """v0.20.11 Phase A: the five thin agents carry a
+    harness-computed block counted from gathered records."""
+
+    def setUp(self):
+        self.registry = _stub_registry()
+        self.llm = StubLLM()
+        self.budget = TokenBudget(8000)
+
+    def _run(self, name):
+        return AGENTS[name].run(
+            {"account": "Acme Corp"}, self.registry, self.llm, self.budget
+        )
+
+    def test_expansion_block_counts_records(self):
+        draft = self._run("expansion-spotter")
+        self.assertIn("Expansion evidence (harness-computed):", draft.text)
+        self.assertIn("Opportunity in flight: Acme Corp - Renewal FY27", draft.text)
+        self.assertIn("Open cases: 2 (1 high priority)", draft.text)
+
+    def test_onboarding_block_lists_blockers_and_checklist(self):
+        draft = self._run("onboarding-guide")
+        self.assertIn("Onboarding state (harness-computed):", draft.text)
+        self.assertIn("Open cases blocking go-live: 2.", draft.text)
+        self.assertIn("First value checklist:", draft.text)
+
+    def test_scout_block_tallies_signals(self):
+        draft = self._run("scout")
+        self.assertIn("Scout tally (harness-computed):", draft.text)
+        self.assertIn("Recent signals gathered:", draft.text)
+        self.assertIn("Opportunities on record: 2.", draft.text)
+
+    def test_advocate_block_names_contacts_and_voices(self):
+        draft = self._run("advocate-finder")
+        self.assertIn("Advocate evidence (harness-computed):", draft.text)
+        self.assertIn("Voices in gathered signals: jane-csm, mike-se (3 match(es)).", draft.text)
+
+    def test_churn_block_counts_signals_and_stake(self):
+        draft = self._run("churn-save-plan")
+        self.assertIn("Signal counts by severity:", draft.text)
+        self.assertIn("Renewal at stake:", draft.text)
+        self.assertIn("Open support records:", draft.text)

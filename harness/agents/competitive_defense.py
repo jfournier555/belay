@@ -10,6 +10,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _SEVERITY_RANK,
     _build_prompt,
     _compose_sources,
@@ -403,6 +404,12 @@ class CompetitiveDefenseAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Opportunities', ('salesforce_list_opportunities',), 'What opportunities would displacement put at risk?'),
+        RequiredSource('Competitor signals', ('gmail_search_messages', 'gong_search_transcripts', 'zoom_search_transcripts', 'slack_search_messages'), 'Where has a competitor been mentioned, and by whom?'),
+        RequiredSource('Open support records', ('salesforce_list_cases', 'zendesk_list_tickets'), 'What open cases give a rival an opening?'),
     ]
 
     def run(self, job, registry, llm, budget):

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timedelta
+
+from ..approvals import ApprovalQueue
 
 from ..summarizer import estimate_tokens
 
@@ -10,6 +13,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
     _gather_with_results,
@@ -142,6 +146,90 @@ def _portfolio_digest_block(accounts) -> str:
 
 
 
+_PRIOR_DIGEST_AGENTS = ("risk-watcher", "customer-health-review")
+
+
+def _prior_risk_health(job):
+    """Latest risk-watcher and customer-health-review draft per
+    account from the approval queue the job names (v0.20.11).
+
+    Returns {account: {"risk": severity, "band": band,
+    "agents": [...]}}. The digest composes from these instead of
+    re-deriving risk and health from the book rows alone, so the
+    weekly digest cannot contradict the risk brief or the health
+    review the seller already has. No approvals file, or no prior
+    drafts, returns {} and the digest says so plainly."""
+    path = job.get("approvals_file")
+    if not path:
+        return {}
+    try:
+        items = ApprovalQueue(path).list_all()
+    except Exception:
+        return {}
+    latest = {}
+    for index, item in enumerate(items):
+        if item.agent not in _PRIOR_DIGEST_AGENTS:
+            continue
+        account = str((item.job or {}).get("account") or "").strip()
+        if not account:
+            continue
+        key = (account, item.agent)
+        order = (item.created_at, index)
+        if key not in latest or order > latest[key][0]:
+            latest[key] = (order, item)
+    out = {}
+    for (account, agent), (_order, item) in latest.items():
+        entry = out.setdefault(account, {"agents": []})
+        entry["agents"].append(agent)
+        text = item.draft or ""
+        if agent == "risk-watcher":
+            match = re.search(
+                r"overall severity:\s*(high|medium|low|none)",
+                text,
+                re.IGNORECASE,
+            )
+            if match:
+                entry["risk"] = match.group(1).lower()
+        else:
+            match = re.search(r"band\s+(red|yellow|green)", text, re.IGNORECASE)
+            if match:
+                entry["band"] = match.group(1).lower()
+    return out
+
+
+def _composed_block(prior) -> str:
+    """The composition section: which accounts' risk and health the
+    digest took from prior drafts, verbatim severity and band."""
+    if not prior:
+        return (
+            "Composed from prior drafts: none on file. Risk and "
+            "health below come from the book records only; run "
+            "risk-watcher and customer-health-review to compose "
+            "the digest from their output."
+        )
+    lines = [
+        "Composed from prior risk/health drafts (harness-computed): "
+        "severity and band below are taken from those drafts, so "
+        "this digest cannot contradict them."
+    ]
+    for account in sorted(prior):
+        entry = prior[account]
+        parts = []
+        if entry.get("risk"):
+            parts.append("risk severity %s" % entry["risk"])
+        if entry.get("band"):
+            parts.append("health band %s" % entry["band"])
+        lines.append(
+            "- %s: %s (from %s)"
+            % (
+                account,
+                ", ".join(parts) if parts else "no severity or band stated",
+                ", ".join(sorted(entry["agents"])),
+            )
+        )
+    return "\n".join(lines)
+
+
 class PortfolioDigestAgent(Agent):
     """Drafts a weekly portfolio digest across the whole book: health changes,
     what moved, what needs attention, and the accounts to act on first.
@@ -176,9 +264,16 @@ class PortfolioDigestAgent(Agent):
             keywords=["top actions"],
         ),
         ProofItem(
+            "States risk/health composition source",
+            keywords=["composed from prior"],
+        ),
+        ProofItem(
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Book accounts', ('csv_list_accounts',), 'Which accounts are in the book?'),
     ]
 
     def run(self, job, registry, llm, budget):
@@ -225,6 +320,17 @@ class PortfolioDigestAgent(Agent):
         if memory_text:
             context["memory"] = memory_text
 
+        prior = _prior_risk_health(job)
+        if prior:
+            # Health band from the latest health review wins over
+            # the book row: one source of truth per account.
+            for account in accounts:
+                name = account.get("name") or account.get("account")
+                band = (prior.get(name) or {}).get("band")
+                if band:
+                    account["health"] = band
+            context["prior_agent_drafts"] = _composed_block(prior)
+
         digest_block = _portfolio_digest_block(accounts)
 
         prompt = _build_prompt(
@@ -245,6 +351,7 @@ class PortfolioDigestAgent(Agent):
         )
         text = llm.complete(prompt, system=system)
         text = text + "\n\n" + digest_block
+        text = text + "\n\n" + _composed_block(prior)
 
         checklist = self.proof_checklist
         if not accounts:
@@ -261,5 +368,6 @@ class PortfolioDigestAgent(Agent):
             sources=sources,
             links=links,
             tokens_estimate=estimate_tokens(prompt) + estimate_tokens(text),
+            gathered_inputs=["prior_agent_drafts"] if prior else [],
         )
         return self._finish(draft, checklist=checklist)

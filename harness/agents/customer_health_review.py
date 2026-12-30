@@ -10,6 +10,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
     _gather_with_results,
@@ -224,6 +225,12 @@ class CustomerHealthReviewAgent(Agent):
         ProofItem("States the health score", keywords=["health review"]),
         ProofItem("States the health band", keywords=["band"]),
         ProofItem("Draft carries source links", requires_links=True),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Open support records', ('salesforce_list_cases', 'zendesk_list_tickets'), 'What support records are open on this account?'),
+        RequiredSource('Opportunities', ('salesforce_list_opportunities',), 'What renewal or expansion is in flight?'),
+        RequiredSource('Recent customer signals', ('gmail_search_messages', 'gong_search_transcripts', 'slack_search_messages'), 'What has the customer said recently?'),
     ]
 
     def run(self, job, registry, llm, budget):

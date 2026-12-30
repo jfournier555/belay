@@ -8,11 +8,58 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
-    _gather,
+    _gather_with_results,
     _memory_context,
 )
+
+
+def _onboarding_block(results) -> str:
+    """Harness-computed onboarding state: what was bought, open-case
+    blockers, and the first-value checklist skeleton. Owners and
+    dates the records do not name stay unnamed here; the unknowns
+    contract asks for missing inputs instead of filling them."""
+    account = results.get("salesforce_get_account") or {}
+    opps = (results.get("salesforce_list_opportunities") or {}).get(
+        "opportunities", []
+    ) or []
+    cases = (results.get("salesforce_list_cases") or {}).get("cases", []) or []
+    lines = ["Onboarding state (harness-computed):"]
+    lines.append(
+        "- Account health: %s; renewal date: %s."
+        % (account.get("health", "unknown"), account.get("renewal_date", "unknown"))
+    )
+    if opps:
+        for opp in opps:
+            lines.append(
+                "- Bought / in flight: %s, stage %s, type %s."
+                % (
+                    opp.get("name", "unnamed"),
+                    opp.get("stage", "unknown"),
+                    opp.get("type", "unknown"),
+                )
+            )
+    else:
+        lines.append("- Bought / in flight: no opportunity on record.")
+    lines.append("- Open cases blocking go-live: %d." % len(cases))
+    for case in cases:
+        lines.append(
+            "  * %s (priority %s, status %s)"
+            % (
+                case.get("subject", "untitled"),
+                case.get("priority", "unknown"),
+                case.get("status", "unknown"),
+            )
+        )
+    lines.append(
+        "- First value checklist: (1) name the one first-value "
+        "workflow, (2) clear go-live blockers above, (3) confirm "
+        "owners and dates with the customer, (4) 30-day milestone "
+        "check, (5) 60-day first-value review."
+    )
+    return "\n".join(lines)
 
 
 class OnboardingGuideAgent(Agent):
@@ -61,6 +108,12 @@ class OnboardingGuideAgent(Agent):
             requires_links=True,
         ),
     ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Opportunities', ('salesforce_list_opportunities',), 'What was bought, and what does first value look like?'),
+        RequiredSource('Open support cases', ('salesforce_list_cases',), 'What open cases block go-live?'),
+        RequiredSource('Kickoff signals', ('slack_search_messages',), 'What kickoff signals name owners and dates?'),
+    ]
 
     def run(self, job, registry, llm, budget):
         account = _extract_account(job)
@@ -70,7 +123,9 @@ class OnboardingGuideAgent(Agent):
             ("salesforce_list_cases", {"account": account}),
             ("slack_search_messages", {"query": account, "limit": 5}),
         ]
-        context, sources, links = _gather(registry, calls, budget, job=job)
+        context, sources, links, results = _gather_with_results(
+            registry, calls, budget, job=job
+        )
         memory_text = _memory_context(job, account, budget)
         if memory_text:
             context["memory"] = memory_text
@@ -90,6 +145,7 @@ class OnboardingGuideAgent(Agent):
             "that are not in the context."
         )
         text = llm.complete(prompt, system=system)
+        text = text + "\n\n" + _onboarding_block(results)
         return self._finish(
             Draft(
                 text=text,

@@ -8,11 +8,51 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
-    _gather,
+    _gather_with_results,
     _memory_context,
 )
+
+
+def _expansion_block(results) -> str:
+    """Harness-computed expansion evidence: opportunities in flight,
+    open-case blockers, and signal count, counted from the records.
+    The model names the opening; these counts are not model prose."""
+    opps = (results.get("salesforce_list_opportunities") or {}).get(
+        "opportunities", []
+    ) or []
+    cases = (results.get("salesforce_list_cases") or {}).get("cases", []) or []
+    matches = (results.get("slack_search_messages") or {}).get("matches", []) or []
+    lines = ["Expansion evidence (harness-computed):"]
+    if opps:
+        for opp in opps:
+            lines.append(
+                "- Opportunity in flight: %s, stage %s, amount %s, "
+                "close %s, type %s."
+                % (
+                    opp.get("name", "unnamed"),
+                    opp.get("stage", "unknown"),
+                    opp.get("amount", "unknown"),
+                    opp.get("close_date", "unknown"),
+                    opp.get("type", "unknown"),
+                )
+            )
+    else:
+        lines.append("- Opportunity in flight: none on record.")
+    high = [c for c in cases if str(c.get("priority", "")).lower() == "high"]
+    lines.append(
+        "- Open cases: %d (%d high priority) that could block an "
+        "expansion ask." % (len(cases), len(high))
+    )
+    lines.append("- Expansion signals gathered: %d Slack match(es)." % len(matches))
+    lines.append(
+        "- Next steps: (1) clear high-priority blockers, (2) confirm "
+        "the opening with the champion, (3) draft the expansion ask "
+        "for approval."
+    )
+    return "\n".join(lines)
 
 
 class ExpansionSpotterAgent(Agent):
@@ -55,6 +95,12 @@ class ExpansionSpotterAgent(Agent):
             requires_links=True,
         ),
     ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Opportunities', ('salesforce_list_opportunities',), 'What expansion is already in flight?'),
+        RequiredSource('Open support cases', ('salesforce_list_cases',), 'What open cases could block an expansion ask?'),
+        RequiredSource('Expansion signals', ('slack_search_messages',), 'What signals show new teams or use cases?'),
+    ]
 
     def run(self, job, registry, llm, budget):
         account = _extract_account(job)
@@ -64,7 +110,9 @@ class ExpansionSpotterAgent(Agent):
             ("salesforce_list_cases", {"account": account}),
             ("slack_search_messages", {"query": account, "limit": 5}),
         ]
-        context, sources, links = _gather(registry, calls, budget, job=job)
+        context, sources, links, results = _gather_with_results(
+            registry, calls, budget, job=job
+        )
         memory_text = _memory_context(job, account, budget)
         if memory_text:
             context["memory"] = memory_text
@@ -84,6 +132,7 @@ class ExpansionSpotterAgent(Agent):
             "context."
         )
         text = llm.complete(prompt, system=system)
+        text = text + "\n\n" + _expansion_block(results)
         return self._finish(
             Draft(
                 text=text,

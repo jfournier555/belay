@@ -38,9 +38,6 @@ class RenewalDeskAgent(Agent):
         "churn",
         "expire",
         "contract",
-        "save",
-        "at-risk",
-        "at risk",
     ]
     proof_checklist = [
         ProofItem(

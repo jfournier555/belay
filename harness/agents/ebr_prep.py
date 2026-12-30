@@ -8,6 +8,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _compose_sources,
     _extract_account,
@@ -439,7 +440,7 @@ class EBRPrepAgent(Agent):
         "prepare an ebr",
         "prepare the ebr",
         "ebr for",
-        "business review",
+        "executive business",
     ]
     proof_checklist = [
         ProofItem(
@@ -470,6 +471,12 @@ class EBRPrepAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Opportunities and outcomes', ('salesforce_list_opportunities',), 'What outcomes and opportunities should executives see?'),
+        RequiredSource('Open support records', ('salesforce_list_cases', 'zendesk_list_tickets'), 'What risks and mitigations belong in front of executives?'),
+        RequiredSource('Recent customer signals', ('gmail_search_messages', 'gong_search_transcripts', 'zoom_search_transcripts', 'slack_search_messages'), 'What recent activity shows value delivered?'),
     ]
 
     def run(self, job, registry, llm, budget):

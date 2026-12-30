@@ -8,6 +8,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
     _gather_with_results,
@@ -134,6 +135,12 @@ class HealthDropDiagnosisAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Open support records', ('salesforce_list_cases', 'zendesk_list_tickets'), 'What support records could explain the drop?'),
+        RequiredSource('Engineering issues', ('linear_list_issues',), 'What engineering issues could explain the drop?'),
+        RequiredSource('Recent customer signals', ('gmail_search_messages', 'gong_search_transcripts', 'slack_search_messages'), 'What changed in customer signals before the drop?'),
     ]
 
     def run(self, job, registry, llm, budget):

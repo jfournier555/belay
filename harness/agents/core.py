@@ -192,10 +192,9 @@ class Agent:
     """One specialist agent.
 
     `required_sources` is the required-inputs contract
-    (v0.20.10), declared by the five core agents (risk-watcher,
-    briefer, renewal-desk, champion-change, qbr-builder). Agents
-    that declare none keep their previous behavior exactly: no
-    unknowns block, no extra proof item."""
+    (v0.20.10, all 28 agents since v0.20.11 Phase A). An agent
+    that declared none would keep its previous behavior exactly:
+    no unknowns block, no extra proof item."""
 
     name: str = ""
     display_name: str = ""

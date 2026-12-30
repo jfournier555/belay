@@ -44,6 +44,13 @@ def _stub_registry() -> ToolRegistry:
     registry = ToolRegistry()
     for tool in salesforce_tools(config):
         registry.register(tool)
+    registry.register(
+        Tool(
+            name="csv_list_accounts",
+            description="Stub book.",
+            handler=lambda **kw: {"accounts": list(_ACCOUNTS)},
+        )
+    )
     return registry
 
 
@@ -135,3 +142,52 @@ class TestPortfolioDigestRouting(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPortfolioDigestComposition(unittest.TestCase):
+    """v0.20.11 Phase A: the digest composes from prior
+    risk-watcher and customer-health-review drafts."""
+
+    def test_composes_from_prior_risk_and_health_drafts(self):
+        import os
+        import tempfile
+
+        from harness import ApprovalQueue
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "approvals.json")
+            queue = ApprovalQueue(path)
+            queue.submit(
+                agent="risk-watcher",
+                job={"account": "Acme Corp"},
+                draft="Risk brief. Overall severity: high.",
+            )
+            queue.submit(
+                agent="customer-health-review",
+                job={"account": "Acme Corp"},
+                draft="Health review (harness-computed): score 40/100, band red.",
+            )
+            agent = AGENTS["portfolio-digest"]
+            draft = agent.run(
+                {
+                    "text": "weekly digest",
+                    "accounts": [dict(_ACCOUNTS[1])],  # Beta LLC green
+                    "approvals_file": path,
+                },
+                _stub_registry(),
+                StubLLM(),
+                TokenBudget(8000),
+            )
+        self.assertIn("Composed from prior risk/health drafts", draft.text)
+        self.assertIn("Acme Corp: risk severity high, health band red", draft.text)
+        self.assertIn("prior_agent_drafts", draft.gathered_inputs)
+
+    def test_no_prior_drafts_says_so(self):
+        agent = AGENTS["portfolio-digest"]
+        draft = agent.run(
+            {"text": "weekly digest", "accounts": list(_ACCOUNTS)},
+            _stub_registry(),
+            StubLLM(),
+            TokenBudget(8000),
+        )
+        self.assertIn("Composed from prior drafts: none on file.", draft.text)

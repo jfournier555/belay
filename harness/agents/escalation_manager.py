@@ -9,6 +9,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _compose_sources,
     _escalation_store,
@@ -262,6 +263,12 @@ class EscalationManagerAgent(Agent):
         "exec update",
         "customer comms",
     ]
+    # Parity with the core agents (v0.20.11): the plan branch is
+    # checked on situation, people, ask, exec update, customer
+    # comms, and fallback, not just account and severity. The
+    # status and clean branches filter this to the items that
+    # apply and add their own, so a status note is never failed
+    # for lacking a plan it correctly did not draft.
     proof_checklist = [
         ProofItem(
             "Names the account",
@@ -272,9 +279,39 @@ class EscalationManagerAgent(Agent):
             keywords=["overall severity"],
         ),
         ProofItem(
+            "Gives the escalation plan",
+            keywords=["escalation plan"],
+        ),
+        ProofItem(
+            "Names who to loop in",
+            keywords=["people to loop in"],
+        ),
+        ProofItem(
+            "States the ask",
+            keywords=["the ask"],
+        ),
+        ProofItem(
+            "Drafts the exec update",
+            keywords=["exec update"],
+        ),
+        ProofItem(
+            "Drafts the customer comms",
+            keywords=["customer comms"],
+        ),
+        ProofItem(
+            "States the fallback",
+            keywords=["if this does not land"],
+        ),
+        ProofItem(
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Open support records', ('salesforce_list_cases', 'zendesk_list_tickets'), 'What support records is this escalation about?'),
+        RequiredSource('Engineering issues', ('linear_list_issues', 'prior_agent_drafts'), 'What engineering issues block resolution?'),
+        RequiredSource('Recent customer signals', ('gmail_search_messages', 'gong_search_transcripts', 'zoom_search_transcripts', 'slack_search_messages', 'prior_agent_drafts'), 'What has the customer said, and how hot is it?'),
     ]
 
     def run(self, job, registry, llm, budget):
@@ -437,34 +474,11 @@ class EscalationManagerAgent(Agent):
                 text = text + "\n\nAlready tracked for this account:\n" + "\n".join(
                     existing_lines
                 )
+            # Plan items live on the class checklist now; a
+            # closure-only draft filters them out below.
             checklist = list(self.proof_checklist)
-            if new_signals:
-                checklist += [
-                    ProofItem(
-                        "Gives the escalation plan",
-                        keywords=["escalation plan"],
-                    ),
-                    ProofItem(
-                        "Names who to loop in",
-                        keywords=["people to loop in"],
-                    ),
-                    ProofItem(
-                        "States the ask",
-                        keywords=["the ask"],
-                    ),
-                    ProofItem(
-                        "Drafts the exec update",
-                        keywords=["exec update"],
-                    ),
-                    ProofItem(
-                        "Drafts the customer comms",
-                        keywords=["customer comms"],
-                    ),
-                    ProofItem(
-                        "States the fallback",
-                        keywords=["if this does not land"],
-                    ),
-                ]
+            if not new_signals:
+                checklist = checklist[:2] + checklist[-1:]
             if closure_records:
                 checklist += [
                     ProofItem(
@@ -482,7 +496,9 @@ class EscalationManagerAgent(Agent):
             text = _escalation_status_block(
                 account, store.for_account(account)
             )
-            checklist = list(self.proof_checklist)
+            checklist = list(self.proof_checklist[:2]) + list(
+                self.proof_checklist[-1:]
+            )
             checklist += [
                 ProofItem(
                     "Reports the escalation status",
@@ -515,7 +531,9 @@ class EscalationManagerAgent(Agent):
                 "signals in the gathered records. Overall severity: %s."
                 % (account, overall)
             )
-            checklist = list(self.proof_checklist)
+            checklist = list(self.proof_checklist[:2]) + list(
+                self.proof_checklist[-1:]
+            )
             checklist += [
                 ProofItem(
                     "Says no escalation is needed",
@@ -545,6 +563,7 @@ class EscalationManagerAgent(Agent):
                 # (prompt stays empty): harness-written text is
                 # not citation-checked. Model branches auto-fill.
                 citations=[] if not prompt else None,
+                gathered_inputs=["prior_agent_drafts"] if composed else [],
             ),
             checklist=checklist,
         )

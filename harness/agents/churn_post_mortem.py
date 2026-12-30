@@ -9,6 +9,7 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _adoption_gaps,
     _adoption_usage,
     _build_prompt,
@@ -696,6 +697,12 @@ class ChurnPostMortemAgent(Agent):
             "Draft carries source links",
             requires_links=True,
         ),
+    ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Opportunity history', ('salesforce_list_opportunities',), 'What was lost: amount, close date, stage history?'),
+        RequiredSource('Open support records', ('salesforce_list_cases', 'zendesk_list_tickets'), 'What support records preceded the churn?'),
+        RequiredSource('Recent customer signals', ('gmail_search_messages', 'gong_search_transcripts', 'zoom_search_transcripts', 'slack_search_messages'), 'What did the customer say about leaving?'),
     ]
 
     def run(self, job, registry, llm, budget):

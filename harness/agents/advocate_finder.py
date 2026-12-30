@@ -8,11 +8,43 @@ from .core import (
     Agent,
     Draft,
     ProofItem,
+    RequiredSource,
     _build_prompt,
     _extract_account,
-    _gather,
+    _gather_with_results,
     _memory_context,
 )
+
+
+def _advocate_block(results) -> str:
+    """Harness-computed advocate evidence: contacts on record, who
+    actually spoke in gathered signals, and open-case blockers.
+    Influence is assessed from this evidence, never assumed; a
+    contact with no signal behind them is a name, not a champion."""
+    account = results.get("salesforce_get_account") or {}
+    contacts = account.get("contacts") or []
+    matches = (results.get("slack_search_messages") or {}).get("matches", []) or []
+    cases = (results.get("salesforce_list_cases") or {}).get("cases", []) or []
+    lines = ["Advocate evidence (harness-computed):"]
+    names = [
+        str(c.get("name")) for c in contacts if isinstance(c, dict) and c.get("name")
+    ]
+    lines.append(
+        "- Contacts on record: %s." % (", ".join(names) if names else "none")
+    )
+    authors = sorted({str(m.get("author")) for m in matches if m.get("author")})
+    lines.append(
+        "- Voices in gathered signals: %s (%d match(es))."
+        % (", ".join(authors) if authors else "none", len(matches))
+    )
+    lines.append(
+        "- Open cases that could block a reference ask: %d." % len(cases)
+    )
+    lines.append(
+        "- Champion and reference picks must cite a signal above; "
+        "influence with no evidence behind it is unknown, not high."
+    )
+    return "\n".join(lines)
 
 
 class AdvocateFinderAgent(Agent):
@@ -65,6 +97,11 @@ class AdvocateFinderAgent(Agent):
             requires_links=True,
         ),
     ]
+    required_sources = [
+        RequiredSource('Account record', ('salesforce_get_account', 'hubspot_get_company'), 'Which account record should this be based on?'),
+        RequiredSource('Praise signals', ('slack_search_messages',), 'Who has praised the product, and where?'),
+        RequiredSource('Open support cases', ('salesforce_list_cases',), 'What open cases could block a reference ask?'),
+    ]
 
     def run(self, job, registry, llm, budget):
         account = _extract_account(job)
@@ -73,7 +110,9 @@ class AdvocateFinderAgent(Agent):
             ("salesforce_list_cases", {"account": account}),
             ("slack_search_messages", {"query": account, "limit": 5}),
         ]
-        context, sources, links = _gather(registry, calls, budget, job=job)
+        context, sources, links, results = _gather_with_results(
+            registry, calls, budget, job=job
+        )
         memory_text = _memory_context(job, account, budget)
         if memory_text:
             context["memory"] = memory_text
@@ -96,6 +135,7 @@ class AdvocateFinderAgent(Agent):
             "name what shows each champion can move a decision."
         )
         text = llm.complete(prompt, system=system)
+        text = text + "\n\n" + _advocate_block(results)
         return self._finish(
             Draft(
                 text=text,
