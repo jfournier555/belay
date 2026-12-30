@@ -53,6 +53,28 @@
   }
   nav button.active { color: var(--text); border-bottom-color: var(--warm); font-weight: 600; }
   nav button:hover { color: var(--text); }
+  /* Toolbar dropdown (v0.20.11 Phase C): Today, Needs You, Book,
+     and Ask Belay always visible; everything else under one More
+     menu. Two levels max, Needs You never in a hamburger. */
+  .nav-more { position: relative; }
+  .nav-menu {
+    position: absolute; top: 100%; right: 0; z-index: 50;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 6px; min-width: 210px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.45);
+    display: none; flex-direction: column;
+  }
+  .nav-more.open .nav-menu { display: flex; }
+  .nav-menu button {
+    text-align: left; border-bottom: none; border-radius: 8px;
+    padding: 9px 12px; width: 100%;
+  }
+  .nav-menu button:hover, .nav-menu button:focus-visible {
+    background: var(--panel-2); color: var(--text); outline: none;
+  }
+  .nav-menu button.active { background: var(--warm-soft); }
+  .nav-menu hr { border: none; border-top: 1px solid var(--line);
+    margin: 5px 4px; }
   main { padding: 16px 24px 24px; max-width: 1400px; margin: 0 auto; }
   section.view { display: none; }
   section.view.active { display: block; }
@@ -267,6 +289,15 @@
     }
     nav::-webkit-scrollbar { display: none; }
     nav button { padding: 12px 10px; white-space: nowrap; min-height: 44px; }
+    /* Mobile: top four as scrollable chips, More opens an
+       accordion panel under the bar. Needs You stays a chip. */
+    nav { position: relative; overflow: visible; flex-wrap: nowrap; }
+    .nav-more { position: static; }
+    .nav-menu {
+      left: 8px; right: 8px; top: calc(100% + 4px);
+      min-width: 0;
+    }
+    .nav-menu button { min-height: 44px; }
     main { padding: 12px 12px 20px; }
     .stats { grid-template-columns: 1fr 1fr; gap: 8px; }
     .stat .num { font-size: 24px; }
@@ -298,22 +329,29 @@
   <div class="llm-status" id="llm-ready" title="Checking the configured model..."><span class="llm-dot amber" id="llm-dot"></span><span id="llm-model-label">model: checking...</span></div>
   <button class="small" id="tour-btn">Take a Tour</button>
 </header>
-<nav id="nav">
+<nav id="nav" aria-label="Belay">
   <button data-view="overview" class="active">Today</button>
   <button data-view="queue">Needs You</button>
   <button data-view="portfolio">Book</button>
-  <button data-view="renewals">Renewals</button>
-  <button data-view="notifications">Alerts<span class="badge-count" id="alerts-badge" style="display:none"></span></button>
-  <button data-view="search">Search</button>
-  <button data-view="ask">Ask</button>
-  <button data-view="memory">Memory</button>
-  <button data-view="schedules">Schedules</button>
-  <button data-view="escalations">Escalations</button>
-  <button data-view="writeback">CRM updates</button>
-  <button data-view="mcp">MCP servers</button>
-  <button data-view="agents">Agents</button>
-  <button data-view="settings">Settings</button>
-  <button data-view="help">Help</button>
+  <button data-view="ask">Ask Belay</button>
+  <div class="nav-more" id="nav-more">
+    <button id="nav-more-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="nav-menu">More<span class="badge-count" id="more-badge" style="display:none"></span> &#9662;</button>
+    <div class="nav-menu" id="nav-menu" role="menu" aria-label="More views">
+      <button data-view="renewals" role="menuitem">Renewals</button>
+      <button data-view="notifications" role="menuitem">Alerts<span class="badge-count" id="alerts-badge" style="display:none"></span></button>
+      <button data-view="search" role="menuitem">Search</button>
+      <button data-view="writeback" role="menuitem">CRM updates</button>
+      <button data-view="overview" data-scroll="activity-card" role="menuitem">Activity</button>
+      <button data-view="settings" role="menuitem">Settings</button>
+      <hr>
+      <button data-view="memory" role="menuitem">Memory</button>
+      <button data-view="schedules" role="menuitem">Schedules</button>
+      <button data-view="escalations" role="menuitem">Escalations</button>
+      <button data-view="mcp" role="menuitem">MCP servers</button>
+      <button data-view="agents" role="menuitem">Agents</button>
+      <button data-view="help" role="menuitem">Help</button>
+    </div>
+  </div>
 </nav>
 <main>
   <div class="card" id="prompt-card">
@@ -339,7 +377,7 @@
         </div>
       </div>
       <div>
-        <div class="card">
+        <div class="card" id="activity-card">
           <h2>Activity</h2>
           <div id="events"></div>
         </div>
@@ -645,15 +683,68 @@ var wizardFailed = false;
 var wizardStep = 1;
 var wizardReady = false;
 var wizardPollTimer = null;
-document.querySelectorAll("#nav button").forEach(function (btn) {
+var navMore = document.getElementById("nav-more");
+var navMoreBtn = document.getElementById("nav-more-btn");
+function closeNavMenu(refocus) {
+  navMore.classList.remove("open");
+  navMoreBtn.setAttribute("aria-expanded", "false");
+  if (refocus) navMoreBtn.focus();
+}
+function openNavMenu() {
+  navMore.classList.add("open");
+  navMoreBtn.setAttribute("aria-expanded", "true");
+}
+navMoreBtn.addEventListener("click", function () {
+  if (navMore.classList.contains("open")) closeNavMenu(false);
+  else openNavMenu();
+});
+document.addEventListener("click", function (ev) {
+  if (navMore.classList.contains("open") &&
+      !navMore.contains(ev.target)) closeNavMenu(false);
+});
+document.addEventListener("keydown", function (ev) {
+  if (ev.key === "Escape" && navMore.classList.contains("open")) {
+    closeNavMenu(true);
+  }
+});
+navMoreBtn.addEventListener("keydown", function (ev) {
+  if (ev.key === "ArrowDown") {
+    ev.preventDefault(); openNavMenu();
+    var first = document.querySelector("#nav-menu button");
+    if (first) first.focus();
+  }
+});
+document.getElementById("nav-menu").addEventListener("keydown", function (ev) {
+  var items = Array.from(document.querySelectorAll("#nav-menu button"));
+  var idx = items.indexOf(document.activeElement);
+  if (ev.key === "ArrowDown" && idx >= 0) {
+    ev.preventDefault(); items[(idx + 1) % items.length].focus();
+  } else if (ev.key === "ArrowUp" && idx >= 0) {
+    ev.preventDefault();
+    items[(idx - 1 + items.length) % items.length].focus();
+  } else if (ev.key === "Home") {
+    ev.preventDefault(); items[0].focus();
+  } else if (ev.key === "End") {
+    ev.preventDefault(); items[items.length - 1].focus();
+  }
+});
+document.querySelectorAll("#nav button[data-view]").forEach(function (btn) {
   btn.addEventListener("click", function () {
     currentView = btn.dataset.view;
-    document.querySelectorAll("#nav button").forEach(function (b) {
+    document.querySelectorAll("#nav button[data-view]").forEach(function (b) {
       b.classList.toggle("active", b === btn);
     });
+    // A view chosen from More keeps More marked active too.
+    navMoreBtn.classList.toggle(
+      "active", btn.closest("#nav-menu") !== null);
     document.querySelectorAll("section.view").forEach(function (sec) {
       sec.classList.toggle("active", sec.id === "view-" + currentView);
     });
+    closeNavMenu(false);
+    if (btn.dataset.scroll) {
+      var target = document.getElementById(btn.dataset.scroll);
+      if (target) target.scrollIntoView({ behavior: "smooth" });
+    }
     if (currentView === "renewals" &&
         !document.getElementById("renewals").innerHTML) loadRenewals();
   });
@@ -1297,11 +1388,15 @@ function moneyText(v) {
 }
 function renderNotifications(state) {
   var data = state.notifications || { digest: { open_count: 0, accounts: [] }, open: [] };
-  var badge = document.getElementById("alerts-badge");
-  if (badge) {
-    badge.style.display = data.digest.open_count ? "" : "none";
-    badge.textContent = data.digest.open_count;
-  }
+  // Alerts count shows on Alerts and on the More button itself,
+  // so a closed menu never hides open alerts.
+  ["alerts-badge", "more-badge"].forEach(function (id) {
+    var badge = document.getElementById(id);
+    if (badge) {
+      badge.style.display = data.digest.open_count ? "" : "none";
+      badge.textContent = data.digest.open_count;
+    }
+  });
   var el = document.getElementById("notifications");
   if (!el) return;
   if (!data.open.length) {

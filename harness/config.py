@@ -152,6 +152,17 @@ Environment variables:
                              config JSON file (per-account Google
                              Alerts / Talkwalker / RSS URLs, no
                              keys). Default: alerts.json.
+    BELAY_EMBED_MODEL       Local embedding model for hybrid search
+                             (v0.20.11 Phase C), served by the Ollama
+                             endpoint. Unset means hybrid search
+                             degrades to BM25 and says so. No paid
+                             API is required or used by default.
+    BELAY_APPROVAL_PRESET   Dynamic approval threshold preset:
+                             light, balanced (default), or strict.
+                             Scales review strictness with amount
+                             and risk; never auto-approves, never
+                             bypasses proof. An unrecognized value
+                             is balanced.
     BELAY_ROUTER_ASK_PRESET  How readily the router asks a clarifying
                              question instead of guessing an agent
                              when keyword evidence is contested:

@@ -126,7 +126,7 @@ class HelpRoutesTestCase(unittest.TestCase):
         res = self.client.get("/api/help")
         self.assertEqual(res.status_code, 200)
         agents = res.json()["agents"]
-        self.assertEqual(len(agents), 29)
+        self.assertEqual(len(agents), 32)
         self.assertEqual(
             sorted(a["name"] for a in agents), sorted(AGENTS)
         )

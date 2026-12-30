@@ -65,7 +65,7 @@ class TestAgents(unittest.TestCase):
         self.budget = TokenBudget(8000)
 
     def test_twenty_three_agents_registered(self):
-        self.assertEqual(len(AGENTS), 29)
+        self.assertEqual(len(AGENTS), 32)
         implemented = [n for n, a in AGENTS.items() if a.implemented]
         self.assertEqual(
             sorted(implemented),
@@ -80,6 +80,7 @@ class TestAgents(unittest.TestCase):
                 "churn-post-mortem",
                 "churn-save-plan",
                 "competitive-defense",
+                "contract-billing-checker",
                 "customer-health-review",
                 "ebr-prep",
                 "escalation-manager",
@@ -90,12 +91,14 @@ class TestAgents(unittest.TestCase):
                 "onboarding-guide",
                 "outbound-sequence",
                 "portfolio-digest",
+                "procurement-navigator",
                 "qbr-builder",
                 "renewal-desk",
                 "risk-watcher",
                 "salesforce-updater",
                 "scout",
                 "stakeholder-mapper",
+                "success-plan-tracker",
                 "trust-repair",
                 "value-finder",
                 "voice-of-customer",

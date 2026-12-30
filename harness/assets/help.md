@@ -124,7 +124,7 @@ it is never guessed.
 
 ## Agents
 
-Belay ships 29 specialist agents. The list below is rendered from
+Belay ships 32 specialist agents. The list below is rendered from
 the live agent registry at request time, so it always matches what
 is installed. Each agent gathers from the connectors, drafts with
 sources and a completeness check, and waits in the approval queue.

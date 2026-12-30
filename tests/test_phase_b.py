@@ -54,7 +54,8 @@ class TestSearch(PhaseBTestCase):
         # Decision recorded only with memory attached; record directly.
         self.memory.record(item, "approved")
         result = search_stores(self.queue, self.memory, "champion departed")
-        self.assertEqual(result["counts"], {"drafts": 1, "memory": 1})
+        self.assertEqual(result["counts"]["drafts"], 1)
+        self.assertEqual(result["counts"]["memory"], 1)
         # Live stores: a draft queued after the first search is found
         # by the next one; no index to sync.
         self.queue.submit(
@@ -330,7 +331,7 @@ class TestOutboundAgent(unittest.TestCase):
     def test_roster_contract_and_keywords(self):
         from harness.agents import AGENTS
 
-        self.assertEqual(len(AGENTS), 29)
+        self.assertEqual(len(AGENTS), 32)
         agent = AGENTS["outbound-sequence"]
         self.assertTrue(agent.required_sources)
         self.assertIn("outbound sequence", agent.keywords)

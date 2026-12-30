@@ -3,8 +3,8 @@ for every agent.
 
 Fifteen scenarios, three each for risk-watcher, briefer,
 renewal-desk, champion-change, and qbr-builder, plus one
-missing-input scenario for each of the other twenty-four agents
-(v0.20.11: required-inputs contracts cover all 29), run
+missing-input scenario for each of the other twenty-seven agents
+(v0.20.11: required-inputs contracts cover all 32), run
 against the demo book (connectors/csv/sample_accounts.csv, ten
 fictional accounts) with the stub LLM and stub connectors. One
 scenario per agent removes a required input, so the unknowns
@@ -623,6 +623,39 @@ GOLDEN_CASES: tuple[EvalCase, ...] = (
         must_appear=('Acme Corp', 'Unknown: Support cases'),
         missing_tools=('salesforce_list_cases',),
         expected_unknowns=('Support cases',),
+        source_amounts=(120000,),
+        allowed_names=("Dana Cole", "Sam Reyes"),
+    ),
+    EvalCase(
+        id="success-plan-tracker-missing-input",
+        agent="success-plan-tracker",
+        account="Acme Corp",
+        prompt="success plan milestones outcome tracking for Acme Corp",
+        must_appear=('Acme Corp', 'Unknown: Customer email'),
+        missing_tools=('gmail_search_messages',),
+        expected_unknowns=('Customer email',),
+        source_amounts=(120000,),
+        allowed_names=("Dana Cole", "Sam Reyes"),
+    ),
+    EvalCase(
+        id="contract-billing-checker-missing-input",
+        agent="contract-billing-checker",
+        account="Acme Corp",
+        prompt="contract check billing check true-up for Acme Corp",
+        must_appear=('Acme Corp', 'Unknown: Customer email'),
+        missing_tools=('gmail_search_messages',),
+        expected_unknowns=('Customer email',),
+        source_amounts=(120000,),
+        allowed_names=("Dana Cole", "Sam Reyes"),
+    ),
+    EvalCase(
+        id="procurement-navigator-missing-input",
+        agent="procurement-navigator",
+        account="Acme Corp",
+        prompt="procurement buying process budget approval path for Acme Corp",
+        must_appear=('Acme Corp', 'Unknown: Customer email'),
+        missing_tools=('gmail_search_messages',),
+        expected_unknowns=('Customer email',),
         source_amounts=(120000,),
         allowed_names=("Dana Cole", "Sam Reyes"),
     ),

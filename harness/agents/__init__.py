@@ -1,15 +1,16 @@
-"""The specialist agents: the twenty-nine post-sales jobs the harness covers.
+"""The specialist agents: the thirty-two post-sales jobs the harness covers.
 
-The twenty-nine jobs are the post-sales jobs that matter: scout, briefer,
+The thirty-two jobs are the post-sales jobs that matter: scout, briefer,
 onboarding guide, expansion spotter, QBR builder, advocate finder,
 renewal desk, voice-of-customer, value-finder, salesforce-updater,
 risk-watcher, escalation-manager, competitive-defense,
 stakeholder-mapper, case-triage, champion-change, handoff,
 adoption-gaps, call-recap-and-commitments, trust-repair, ebr-prep, and
-churn-post-mortem, inbox-triage, and outbound-sequence (v0.20.11
-Phase B).
+churn-post-mortem, inbox-triage, outbound-sequence (v0.20.11 Phase B), and
+success-plan-tracker, contract-billing-checker, and
+procurement-navigator (v0.20.11 Phase C).
 
-V1 implements twenty-nine end to end:
+V1 implements thirty-two end to end:
 - renewal-desk: the highest-stakes job. Gathers account health, open
   renewal opportunity, open cases, and recent Slack signals, then drafts a
   renewal plan. Ties directly to the Renewal Scorecard on jfournier.net.
@@ -181,7 +182,11 @@ V1 implements twenty-nine end to end:
   the week. Health figures are harness-computed. With no accounts the
   draft says so, stated as such.
 
-All twenty-nine are implemented. Every job in the harness has a working agent.
+- success-plan-tracker: joint outcomes, dated milestones, drift.
+- contract-billing-checker: seats vs use, true-up, notice, escalator.
+- procurement-navigator: budget, security, legal, signature path.
+
+All thirty-two are implemented. Every job in the harness has a working agent.
 
 Every agent follows the same contract:
 1. gather() calls tools through the registry (summary-first results only).
@@ -518,8 +523,23 @@ from .voice_of_customer import (
     VoiceOfCustomerAgent,
 )
 
+from .success_plan import (
+    SuccessPlanTrackerAgent,
+    _success_plan_block,
+)
+
+from .contract_billing import (
+    ContractBillingCheckerAgent,
+    _contract_block,
+)
+
+from .procurement import (
+    ProcurementNavigatorAgent,
+    _procurement_block,
+)
+
 def build_agents() -> dict[str, Agent]:
-    """All twenty-nine agents, keyed by name. All implemented."""
+    """All thirty-two agents, keyed by name. All implemented."""
     agents: dict[str, Agent] = {
         "renewal-desk": RenewalDeskAgent(),
         "briefer": BrieferAgent(),
@@ -550,6 +570,9 @@ def build_agents() -> dict[str, Agent]:
         "customer-health-review": CustomerHealthReviewAgent(),
         "churn-save-plan": ChurnSavePlanAgent(),
         "outbound-sequence": OutboundSequenceAgent(),
+        "success-plan-tracker": SuccessPlanTrackerAgent(),
+        "contract-billing-checker": ContractBillingCheckerAgent(),
+        "procurement-navigator": ProcurementNavigatorAgent(),
     }
     return agents
 

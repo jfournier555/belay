@@ -82,6 +82,9 @@ def search_stores(
     account: str | None = None,
     status: str | None = None,
     limit: int = 25,
+    mode: str = "keyword",
+    embedder=None,
+    documents: list[dict] | None = None,
 ) -> dict:
     """Search the live queue and memory stores.
 
@@ -96,6 +99,7 @@ def search_stores(
     results: list[dict] = []
     if not terms:
         return {"query": query, "results": [], "counts": {"drafts": 0, "memory": 0}}
+    ranked = mode in ("hybrid", "bm25")
     if kind in ("all", "drafts") and queue is not None:
         for item in queue.list_all():
             if agent and item.agent != agent:
@@ -110,13 +114,15 @@ def search_stores(
                 (item.agent, 3), (acct, 3), (item.status, 1),
                 (job_text, 2), (item.draft, 1),
             ])
-            if score is None:
+            if score is None and not ranked:
                 continue
             results.append({
                 "kind": "draft", "id": item.id, "draft_id": item.id,
                 "agent": item.agent, "account": acct,
                 "status": item.status, "timestamp": item.created_at,
-                "score": score, "snippet": _snippet(item.draft, terms),
+                "score": score or 0, "snippet": _snippet(item.draft, terms),
+                "_title": "%s %s" % (item.agent, acct),
+                "_body": job_text + "\n" + item.draft,
             })
     if kind in ("all", "memory") and memory is not None:
         for acct, _count in memory.accounts():
@@ -135,7 +141,7 @@ def search_stores(
                     (record.agent, 3), (acct, 3),
                     (record.outcome, 1), (body, 1),
                 ])
-                if score is None:
+                if score is None and not ranked:
                     continue
                 results.append({
                     "kind": "memory", "id": record.id,
@@ -143,11 +149,61 @@ def search_stores(
                     "agent": record.agent, "account": acct,
                     "status": record.outcome,
                     "timestamp": record.timestamp,
-                    "score": score, "snippet": _snippet(body, terms),
+                    "score": score or 0, "snippet": _snippet(body, terms),
+                    "_title": "%s %s" % (record.agent, acct),
+                    "_body": body,
                 })
-    results.sort(key=lambda r: (r["score"], r["timestamp"]), reverse=True)
+    # Gathered records/docs handed in directly (Phase C): searched
+    # alongside drafts and memory, same ranking.
+    for doc in documents or []:
+        body = str(doc.get("body", "") or "")
+        title = str(doc.get("title", "") or "")
+        score = _score(terms, [(title, 3), (body, 1)])
+        if score is None and not ranked:
+            continue
+        results.append({
+            "kind": "document", "id": str(doc.get("id", "") or title),
+            "draft_id": "", "agent": str(doc.get("agent", "") or ""),
+            "account": str(doc.get("account", "") or ""),
+            "status": str(doc.get("status", "") or "gathered"),
+            "timestamp": str(doc.get("timestamp", "") or ""),
+            "score": score or 0, "snippet": _snippet(body, terms),
+            "_title": title, "_body": body,
+        })
+    mode_used = "keyword"
+    if ranked:
+        from .hybrid import embedder_from_env, hybrid_search
+
+        emb = embedder if mode == "hybrid" else None
+        if mode == "hybrid" and emb is None:
+            emb = embedder_from_env()
+        ranked_out = hybrid_search(
+            query,
+            [{"title": r["_title"], "body": r["_body"]} for r in results],
+            embedder=emb, limit=len(results) or 1,
+        )
+        mode_used = ranked_out["mode_used"]
+        kept = []
+        for hit in ranked_out["results"]:
+            row = results[hit["index"]]
+            row["score"] = hit["score"]
+            row["bm25"] = hit["bm25"]
+            row["embed"] = hit["embed"]
+            kept.append(row)
+        results = kept
+    else:
+        results.sort(
+            key=lambda r: (r["score"], r["timestamp"]), reverse=True
+        )
+    for row in results:
+        row.pop("_title", None)
+        row.pop("_body", None)
     counts = {
         "drafts": sum(1 for r in results if r["kind"] == "draft"),
         "memory": sum(1 for r in results if r["kind"] == "memory"),
+        "documents": sum(1 for r in results if r["kind"] == "document"),
     }
-    return {"query": query, "results": results[:limit], "counts": counts}
+    return {
+        "query": query, "results": results[:limit],
+        "counts": counts, "mode_used": mode_used,
+    }

@@ -160,7 +160,7 @@ def _seed(path: str, drafts: list) -> ApprovalQueue:
 
 class TestTrustRepairRegistered(unittest.TestCase):
     def test_twenty_agents_registered(self):
-        self.assertEqual(len(AGENTS), 29)
+        self.assertEqual(len(AGENTS), 32)
         implemented = [n for n, a in AGENTS.items() if a.implemented]
         self.assertEqual(
             sorted(implemented),
@@ -175,6 +175,7 @@ class TestTrustRepairRegistered(unittest.TestCase):
                 "churn-post-mortem",
                 "churn-save-plan",
                 "competitive-defense",
+                "contract-billing-checker",
                 "customer-health-review",
                 "ebr-prep",
                 "escalation-manager",
@@ -185,12 +186,14 @@ class TestTrustRepairRegistered(unittest.TestCase):
                 "onboarding-guide",
                 "outbound-sequence",
                 "portfolio-digest",
+                "procurement-navigator",
                 "qbr-builder",
                 "renewal-desk",
                 "risk-watcher",
                 "salesforce-updater",
                 "scout",
                 "stakeholder-mapper",
+                "success-plan-tracker",
                 "trust-repair",
                 "value-finder",
                 "voice-of-customer",

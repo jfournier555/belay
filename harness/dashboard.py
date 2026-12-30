@@ -82,6 +82,7 @@ from .notifications import (
 from .qbr_pdf import QBRExportRefused, export_qbr_pdf, qbr_filename
 from .renewals import build_calendar
 from .search import search_stores
+from .thresholds import assess_approval, preset_from_env
 from .paths import cli_invocation
 from .prompt import run_prompt
 from .registry import ToolRegistry
@@ -223,7 +224,7 @@ def source_statuses(config: Config) -> list[dict]:
 
 
 def agent_states(queue: ApprovalQueue) -> list[dict]:
-    """Right rail: the 29 agents.
+    """Right rail: the 32 agents.
 
     Last-run state comes from the queue: the newest draft each agent
     produced, and when. An agent with no drafts has never run.
@@ -512,6 +513,9 @@ def _queue_item_dict(item) -> dict:
         # Missing required inputs as unknown questions (v0.20.10),
         # structured so the queue can flag them next to the draft.
         "unknowns": getattr(item, "unknowns", None) or [],
+        # Dynamic approval threshold (Phase C): review strictness
+        # from amount/risk/proof; never auto-approves.
+        "approval": assess_approval(item, preset_from_env()),
         "status": item.status,
         "created_at": item.created_at,
         "decided_at": item.decided_at,
@@ -2375,13 +2379,24 @@ def create_app(
     def search_endpoint(
         q: str = "", kind: str = "all", agent: str | None = None,
         account: str | None = None, status: str | None = None,
-        limit: int = 25,
+        limit: int = 25, mode: str = "keyword",
     ) -> JSONResponse:
-        # Live-store search (Phase B): reads the queue and memory
-        # as they are now; no index to go stale.
+        # Live-store search (Phase B keyword; Phase C bm25/hybrid
+        # ranked modes, embeddings only when BELAY_EMBED_MODEL is
+        # set, BM25 degrade otherwise and mode_used says which).
+        if mode not in ("keyword", "bm25", "hybrid"):
+            mode = "keyword"
         return JSONResponse(search_stores(
             get_queue(), get_memory(), q, kind=kind, agent=agent,
-            account=account, status=status, limit=limit,
+            account=account, status=status, limit=limit, mode=mode,
+        ))
+
+    @app.get("/api/health-timeline")
+    def health_timeline_endpoint(account: str = "") -> JSONResponse:
+        from .health_timeline import build_timeline
+
+        return JSONResponse(build_timeline(
+            get_queue(), get_memory(), account=account,
         ))
 
     @app.get("/api/renewals")

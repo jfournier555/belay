@@ -611,7 +611,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_agents(_args: argparse.Namespace) -> int:
-    """List the twenty-nine agents and whether each is implemented in v1."""
+    """List the thirty-two agents and whether each is implemented in v1."""
     for name in sorted(AGENTS):
         agent = AGENTS[name]
         status = "implemented" if agent.implemented else "planned"
@@ -684,6 +684,14 @@ def cmd_approvals(args: argparse.Namespace) -> int:
             for p in item.proof:
                 mark = "PASS" if p.get("passed") else "FAIL"
                 print("  %s: %s (%s)" % (mark, p.get("label"), p.get("detail")))
+        from harness.thresholds import assess_approval, preset_from_env
+
+        level = assess_approval(item, preset_from_env())
+        print("Review level: %s (%s preset; %s)"
+              % (level["level"], level["preset"],
+                 "; ".join(level["reasons"])))
+        for req in level["requirements"]:
+            print("  - %s" % req)
         print("Job: %s" % json.dumps(item.job))
         if item.writes:
             # A write draft shows its plan, so the human sees exactly
@@ -1469,6 +1477,7 @@ def cmd_search(args: argparse.Namespace) -> int:
         AccountMemory(config.memory_file),
         args.query, kind=args.kind, agent=args.agent,
         account=args.account, status=args.status, limit=args.limit,
+        mode=getattr(args, "mode", "keyword"),
     )
     if args.json:
         print(json.dumps(result, indent=2))
@@ -1477,8 +1486,9 @@ def cmd_search(args: argparse.Namespace) -> int:
         print("No matches for %r." % args.query)
         return 0
     print(
-        "%d draft(s), %d memory record(s) match %r:"
-        % (result["counts"]["drafts"], result["counts"]["memory"], args.query)
+        "%d draft(s), %d memory record(s) match %r (mode: %s):"
+        % (result["counts"]["drafts"], result["counts"]["memory"],
+           args.query, result.get("mode_used", "keyword"))
     )
     for hit in result["results"]:
         print(
@@ -1626,6 +1636,48 @@ def cmd_qbr(args: argparse.Namespace) -> int:
           % (out, len(pdf), config.audit_file))
     return 0
 
+def cmd_judge(args: argparse.Namespace) -> int:
+    """LLM judge on one queued draft (Phase C). Report only:
+    the score approves nothing and gates nothing."""
+    from harness.judge import format_judge_report, judge_draft
+
+    config = Config.from_env()
+    if args.stub:
+        config.stub_mode = True
+    item = ApprovalQueue(config.approvals_file).get(args.item_id)
+    if item is None:
+        print("Unknown approval item: %s" % args.item_id, file=sys.stderr)
+        return 1
+    from harness.agents.core import _extract_account
+
+    report = judge_draft(
+        get_llm(config), item.draft, agent=item.agent,
+        account=_extract_account(item.job),
+    )
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_judge_report(
+            report, label="%s (%s)" % (item.id, item.agent)))
+    return 0
+
+
+def cmd_health(args: argparse.Namespace) -> int:
+    """Account health timeline from drafts and memory (Phase C)."""
+    from harness.health_timeline import build_timeline, format_timeline
+
+    config = Config.from_env()
+    timeline = build_timeline(
+        ApprovalQueue(config.approvals_file),
+        AccountMemory(config.memory_file),
+        account=args.account,
+    )
+    if args.json:
+        print(json.dumps(timeline, indent=2))
+    else:
+        print(format_timeline(timeline))
+    return 0
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -1649,7 +1701,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--no-memory", action="store_true", help="Run cold: do not load the account's memory as context.")
     run_p.set_defaults(func=cmd_run)
 
-    agents_p = sub.add_parser("agents", help="List the twenty-nine agents.")
+    agents_p = sub.add_parser("agents", help="List the thirty-two agents.")
     agents_p.set_defaults(func=cmd_agents)
 
     tools_p = sub.add_parser("tools", help="List registered connector tools.")
@@ -1798,6 +1850,12 @@ def build_parser() -> argparse.ArgumentParser:
     search_p.add_argument("--account", help="Only this account.")
     search_p.add_argument("--status", help="Draft status or memory outcome.")
     search_p.add_argument("--limit", type=int, default=25)
+    search_p.add_argument(
+        "--mode", choices=["keyword", "bm25", "hybrid"],
+        default="keyword",
+        help="keyword (AND terms), bm25 ranked, or hybrid "
+             "BM25+embeddings (BELAY_EMBED_MODEL; degrades to "
+             "BM25 with no model).")
     search_p.add_argument("--json", action="store_true")
     search_p.set_defaults(func=cmd_search)
     renewals_p = sub.add_parser(
@@ -1831,6 +1889,17 @@ def build_parser() -> argparse.ArgumentParser:
     qbr_p.add_argument("--out", help="Output path (default qbr-<account>-<date>.pdf).")
     qbr_p.add_argument("--stub", action="store_true")
     qbr_p.set_defaults(func=cmd_qbr)
+    judge_p = sub.add_parser(
+        "judge", help="LLM-judge one draft, fixed rubric, report only.")
+    judge_p.add_argument("item_id", help="Approval queue draft id.")
+    judge_p.add_argument("--stub", action="store_true")
+    judge_p.add_argument("--json", action="store_true")
+    judge_p.set_defaults(func=cmd_judge)
+    health_p = sub.add_parser(
+        "health", help="Health timeline for one account.")
+    health_p.add_argument("account", help="Account name.")
+    health_p.add_argument("--json", action="store_true")
+    health_p.set_defaults(func=cmd_health)
     return parser
 
 
