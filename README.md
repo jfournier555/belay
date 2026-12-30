@@ -1,6 +1,6 @@
 # Belay
 
-**A sales co-pilot.** Current version: **v0.20.10** (v0.20.11 Phases A-C on main, unreleased), 32 agents, 10 connectors.
+**A sales co-pilot.** Current version: **v0.21.0**, 32 agents, 10 connectors, 1,664 tests (1,661 passing, 3 skipped pending workflow scope).
 
 ![Belay: A sales co-pilot. You pilot, Belay drafts with sources, nothing leaves without approval. Red rock mountains at golden hour.](assets/belay-banner.jpg)
 
@@ -734,8 +734,7 @@ in-process connector tools.
   confidence floor that asks a clarifying question when a request ties
   between agents instead of guessing, with an Ask more / Balanced /
   Ask less setting (Balanced default); a required-sources contract
-  (the five core agents in v0.20.10, all agents in unreleased
-  v0.20.11; outbound-sequence carries the contract from day one), where a missing required input surfaces as an
+  (the five core agents in v0.20.10, all agents in v0.21.0; outbound-sequence carries the contract from day one), where a missing required input surfaces as an
   unknown question in the draft, the proof checklist, and the approval
   queue, never filler; and `belay eval`, 42 golden cases (15 core,
   one missing-input case for each other agent) against the demo book
@@ -753,7 +752,7 @@ in-process connector tools.
   the stub model and prove harness plumbing, not real-model writing
   quality; a hosted provider shows ready on configuration alone and is
   not live-verified.
-- Capability (unreleased v0.20.11 Phase B): live-store search across
+- Capability (v0.21.0 Phase B): live-store search across
   drafts and memory (dashboard and `belay search`, no index);
   renewal calendar by month with overdue and 30/60/90-day windows
   (dashboard and `belay renewals`); one-click branded QBR PDF from
@@ -778,7 +777,7 @@ in-process connector tools.
   background polling; connectors remain not live-verified, so KPI
   pulls and calendar rows are only as real as the configured
   source (stub or CSV in the demo).
-- Phase C (unreleased v0.20.11): hybrid search (`belay search
+- Phase C (v0.21.0): hybrid search (`belay search
   --mode bm25|hybrid`, dashboard `mode=`): BM25 always, local
   Ollama embeddings only when BELAY_EMBED_MODEL is set, RRF
   fusion with BM25 weighted above embeddings, exact-phrase/title

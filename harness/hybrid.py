@@ -1,4 +1,4 @@
-"""Hybrid search (v0.20.11 Phase C): BM25 + embeddings + rerank.
+"""Hybrid search (v0.21.0 Phase C): BM25 + embeddings + rerank.
 
 Local-first, no paid API required. BM25 always runs over the live
 documents. Embeddings join only when an embedding model is

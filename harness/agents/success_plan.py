@@ -1,4 +1,4 @@
-"""The success-plan-tracker agent (v0.20.11 Phase C, roster 30).
+"""The success-plan-tracker agent (v0.21.0 Phase C, roster 30).
 
 Tracks the joint success plan: agreed outcomes, milestones, and
 drift between what was promised and what the record shows.

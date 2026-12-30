@@ -145,7 +145,7 @@ if __name__ == "__main__":
 
 
 class TestPortfolioDigestComposition(unittest.TestCase):
-    """v0.20.11 Phase A: the digest composes from prior
+    """v0.21.0 Phase A: the digest composes from prior
     risk-watcher and customer-health-review drafts."""
 
     def test_composes_from_prior_risk_and_health_drafts(self):

@@ -27,7 +27,7 @@ import os
 from datetime import datetime, timezone
 
 DECISIONS = ("approved", "edited", "rejected")
-# Export events share the log (v0.20.11 Phase B): a QBR PDF export
+# Export events share the log (v0.21.0 Phase B): a QBR PDF export
 # is recorded with decision "qbr_exported", identifiers only, so
 # "who exported which approved draft" has the same answer surface
 # as "who approved it". record() still validates approval

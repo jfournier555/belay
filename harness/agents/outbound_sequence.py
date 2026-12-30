@@ -1,4 +1,4 @@
-"""The outbound-sequence agent (v0.20.11 Phase B, roster 29).
+"""The outbound-sequence agent (v0.21.0 Phase B, roster 29).
 
 Drafts a short outbound sequence for an existing account: a
 re-engagement, expansion, or renewal nudge series the seller sends

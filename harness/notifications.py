@@ -1,4 +1,4 @@
-"""Risk notifications and engagement alerts (v0.20.11 Phase B).
+"""Risk notifications and engagement alerts (v0.21.0 Phase B).
 
 One local store (notifications.json) for things the seller should
 see without opening the queue: risk signals from the book sweep,

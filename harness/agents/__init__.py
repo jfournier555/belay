@@ -6,9 +6,9 @@ renewal desk, voice-of-customer, value-finder, salesforce-updater,
 risk-watcher, escalation-manager, competitive-defense,
 stakeholder-mapper, case-triage, champion-change, handoff,
 adoption-gaps, call-recap-and-commitments, trust-repair, ebr-prep, and
-churn-post-mortem, inbox-triage, outbound-sequence (v0.20.11 Phase B), and
+churn-post-mortem, inbox-triage, outbound-sequence (v0.21.0 Phase B), and
 success-plan-tracker, contract-billing-checker, and
-procurement-navigator (v0.20.11 Phase C).
+procurement-navigator (v0.21.0 Phase C).
 
 V1 implements thirty-two end to end:
 - renewal-desk: the highest-stakes job. Gathers account health, open

@@ -1451,7 +1451,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
-    """Golden-case evals (v0.20.10, all agents since v0.20.11
+    """Golden-case evals (v0.20.10, all agents since v0.21.0
     Phase A) against the demo book, deterministic checks only,
     stub model. Exit
     code is 1 when any case fails, 0 otherwise. This proves the

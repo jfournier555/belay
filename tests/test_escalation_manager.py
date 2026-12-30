@@ -553,7 +553,7 @@ if __name__ == "__main__":
 
 
 class TestEscalationChecklistParity(unittest.TestCase):
-    """v0.20.11 Phase A: static checklist at core-agent parity."""
+    """v0.21.0 Phase A: static checklist at core-agent parity."""
 
     def test_static_checklist_covers_plan_sections(self):
         labels = [item.label for item in AGENTS["escalation-manager"].proof_checklist]

@@ -323,7 +323,7 @@ class TestAgents(unittest.TestCase):
         # Stub tool costs: account 58, opportunities 96, cases 90,
         # slack 153. A budget of 100 lets only the account call through,
         # so the scout proof fails the opportunities source item and
-        # the required-inputs item (v0.20.11 contract).
+        # the required-inputs item (v0.21.0 contract).
         agent = AGENTS["scout"]
         draft = agent.run(
             {"account": "Acme Corp"},
@@ -548,7 +548,7 @@ if __name__ == "__main__":
 
 
 class TestThinAgentComputedBlocks(unittest.TestCase):
-    """v0.20.11 Phase A: the five thin agents carry a
+    """v0.21.0 Phase A: the five thin agents carry a
     harness-computed block counted from gathered records."""
 
     def setUp(self):

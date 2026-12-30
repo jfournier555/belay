@@ -29,7 +29,7 @@ prompts in harness/evals.py (15 clear prompts, 3 per core agent,
 plus ambiguous prompts; scores are top-runner-up keyword hits):
 
 - Clear prompts are usually margin 1 or uncontested. Keyword
-  ownership (v0.20.11) removed the shared phrases ("save plan",
+  ownership (v0.21.0) removed the shared phrases ("save plan",
   "business review", "stakeholder", "at-risk") and longer phrase
   matches suppress shorter overlapping claims, so "quarterly
   business review" is qbr-builder 2-0 and "the champion left,
@@ -167,7 +167,7 @@ def _keyword_score(text: str, keywords: list[str]) -> int:
         # A single-word keyword inside a hyphenated compound does
         # not count: "risk" inside "at-risk" belongs to the agent
         # that owns the compound phrase (keyword ownership,
-        # v0.20.11), not to every agent claiming the bare word.
+        # v0.21.0), not to every agent claiming the bare word.
         pattern = r"(?<![\w-])" + re.escape(kw.lower()) + r"(?![\w-])"
         score += len(re.findall(pattern, lowered))
     return score
@@ -193,7 +193,7 @@ def keyword_scores(
     with at least one hit are returned. Public for the eval
     harness's calibration checks.
 
-    Keyword ownership (v0.20.11): a longer phrase match suppresses
+    Keyword ownership (v0.21.0): a longer phrase match suppresses
     a shorter overlapping match claimed by another agent, so
     "at risk" scores for at-risk-report and the bare "risk" inside
     it does not also score for risk-watcher. Overlapping matches

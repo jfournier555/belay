@@ -1,10 +1,10 @@
-"""Eval harness lite (v0.20.10, widened v0.20.11): golden cases
+"""Eval harness lite (v0.20.10, widened v0.21.0): golden cases
 for every agent.
 
 Fifteen scenarios, three each for risk-watcher, briefer,
 renewal-desk, champion-change, and qbr-builder, plus one
 missing-input scenario for each of the other twenty-seven agents
-(v0.20.11: required-inputs contracts cover all 32), run
+(v0.21.0: required-inputs contracts cover all 32), run
 against the demo book (connectors/csv/sample_accounts.csv, ten
 fictional accounts) with the stub LLM and stub connectors. One
 scenario per agent removes a required input, so the unknowns
@@ -372,7 +372,7 @@ GOLDEN_CASES: tuple[EvalCase, ...] = (
         source_amounts=(72000,),
         allowed_names=("Omar Haddad",),
     ),
-    # --- every other agent: one missing-input case each (v0.20.11) ---
+    # --- every other agent: one missing-input case each (v0.21.0) ---
     EvalCase(
         id="adoption-gaps-missing-input",
         agent="adoption-gaps",

@@ -1,4 +1,4 @@
-"""The procurement-navigator agent (v0.20.11 Phase C, roster 32).
+"""The procurement-navigator agent (v0.21.0 Phase C, roster 32).
 
 Maps the buying path for a renewal or expansion: budget owner,
 security review, legal, signature. Stages are harness-checked

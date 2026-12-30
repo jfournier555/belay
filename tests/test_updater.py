@@ -17,7 +17,7 @@ from unittest import mock
 import harness.updater as updater
 
 
-def _release(tag="v0.21.0", assets=None):
+def _release(tag="v0.22.0", assets=None):
     return {
         "tag_name": tag,
         "published_at": "2026-12-05T00:00:00Z",
@@ -60,8 +60,8 @@ def _urlopen_for(release, asset_bytes=None):
 
 class TestVersionCompare(unittest.TestCase):
     def test_newer(self):
-        self.assertTrue(updater.is_newer(_release("v0.21.0"), "0.19.0"))
-        self.assertTrue(updater.is_newer(_release("0.21.0"), "0.20.0"))
+        self.assertTrue(updater.is_newer(_release("v0.22.0"), "0.19.0"))
+        self.assertTrue(updater.is_newer(_release("0.22.0"), "0.20.0"))
 
     def test_not_newer(self):
         self.assertFalse(updater.is_newer(_release("v0.19.0"), "0.19.0"))
@@ -83,10 +83,10 @@ class TestCheckForUpdate(unittest.TestCase):
 
     def test_newer_release_returned(self):
         release = updater.check_for_update(
-            urlopen=_urlopen_for(_release("v0.21.0")), now=1000000.0
+            urlopen=_urlopen_for(_release("v0.22.0")), now=1000000.0
         )
         self.assertIsNotNone(release)
-        self.assertEqual(release["tag_name"], "v0.21.0")
+        self.assertEqual(release["tag_name"], "v0.22.0")
 
     def test_up_to_date_returns_none(self):
         release = updater.check_for_update(
@@ -95,7 +95,7 @@ class TestCheckForUpdate(unittest.TestCase):
         self.assertIsNone(release)
 
     def test_once_a_day_cap(self):
-        urlopen = _urlopen_for(_release("v0.21.0"))
+        urlopen = _urlopen_for(_release("v0.22.0"))
         self.assertIsNotNone(updater.check_for_update(urlopen=urlopen, now=1000000.0))
         # One second later: still within the day, no second check.
         self.assertIsNone(updater.check_for_update(urlopen=urlopen, now=1000001.0))
@@ -207,7 +207,7 @@ class TestApplyStagedUpdate(unittest.TestCase):
         # --version with exit 0, the way a real Belay binary does.
         self.script = os.path.join(self.tmp.name, "new-belay")
         with open(self.script, "w", encoding="utf-8") as f:
-            f.write("#!/bin/sh\necho \"Belay 0.21.0\"\n")
+            f.write("#!/bin/sh\necho \"Belay 0.22.0\"\n")
         os.chmod(self.script, 0o755)
 
     def tearDown(self):
@@ -221,7 +221,7 @@ class TestApplyStagedUpdate(unittest.TestCase):
         self._stage_script()
         self.assertEqual(updater.apply_staged_update(self.install), "updated")
         with open(self.install, "rb") as f:
-            self.assertIn(b"Belay 0.21.0", f.read())
+            self.assertIn(b"Belay 0.22.0", f.read())
         with open(self.install + ".bak", "rb") as f:
             self.assertEqual(f.read(), b"old-binary")
         self.assertFalse(os.path.exists(self.install + ".new"))
@@ -313,7 +313,7 @@ class TestUpdateFlow(unittest.TestCase):
     def test_no_asset(self):
         report = updater.update(
             install_path=self.install,
-            urlopen=_urlopen_for(_release("v0.21.0", assets=[])),
+            urlopen=_urlopen_for(_release("v0.22.0", assets=[])),
         )
         self.assertEqual(report["status"], "no-asset")
 
@@ -329,7 +329,7 @@ class TestUpdateFlow(unittest.TestCase):
         def fake(request, timeout=None):
             url = request.full_url if hasattr(request, "full_url") else str(request)
             if "releases/latest" in url:
-                return FakeResponse(_release("v0.21.0", assets=assets))
+                return FakeResponse(_release("v0.22.0", assets=assets))
             if "SHA256SUMS" in url:
                 return FakeResponse(sums)
             return FakeResponse(asset_bytes)
@@ -349,7 +349,7 @@ class TestUpdateFlow(unittest.TestCase):
         def fake(request, timeout=None):
             url = request.full_url if hasattr(request, "full_url") else str(request)
             if "releases/latest" in url:
-                return FakeResponse(_release("v0.21.0", assets=assets))
+                return FakeResponse(_release("v0.22.0", assets=assets))
             if "SHA256SUMS" in url:
                 return FakeResponse(sums)
             return FakeResponse(asset_bytes)
@@ -378,7 +378,7 @@ class TestMacDmgUpdate(unittest.TestCase):
         # The "mounted" dmg contents: a new .app.
         self.mount_dir = os.path.join(self.tmp.name, "mount")
         self.new_app = os.path.join(self.mount_dir, "Belay.app")
-        self._write_app(self.new_app, "Belay 0.21.0")
+        self._write_app(self.new_app, "Belay 0.22.0")
         # A fake .dmg file to stage.
         self.dmg = os.path.join(self.tmp.name, "Belay-macos.dmg")
         with open(self.dmg, "wb") as f:
@@ -460,7 +460,7 @@ class TestMacDmgUpdate(unittest.TestCase):
         ), mock.patch("sys.platform", "darwin"):
             result = updater.apply_staged_update(self.install)
         self.assertEqual(result, "updated")
-        self.assertIn(b"Belay 0.21.0", self._installed_version())
+        self.assertIn(b"Belay 0.22.0", self._installed_version())
         with open(self.app_dir + ".bak" + "/Contents/MacOS/belay", "rb") as f:
             self.assertIn(b"Belay 0.20.0", f.read())
         self.assertFalse(os.path.exists(self.install + ".new.dmg"))
@@ -558,7 +558,7 @@ class TestMacDmgUpdate(unittest.TestCase):
         # The copy succeeded; a stuck mount is untidy, not a broken
         # install, and the user can eject the dmg in Finder.
         self.assertEqual(result, "updated")
-        self.assertIn(b"Belay 0.21.0", self._installed_version())
+        self.assertIn(b"Belay 0.22.0", self._installed_version())
 
     def test_update_picks_dmg_on_macos(self):
         asset_bytes = b"fake-dmg-bytes"
@@ -574,7 +574,7 @@ class TestMacDmgUpdate(unittest.TestCase):
         def fake(request, timeout=None):
             url = request.full_url if hasattr(request, "full_url") else str(request)
             if "releases/latest" in url:
-                return FakeResponse(_release("v0.21.0", assets=assets))
+                return FakeResponse(_release("v0.22.0", assets=assets))
             if "SHA256SUMS" in url:
                 return FakeResponse(sums)
             return FakeResponse(asset_bytes)
@@ -598,7 +598,7 @@ class TestMacDmgUpdate(unittest.TestCase):
         def fake(request, timeout=None):
             url = request.full_url if hasattr(request, "full_url") else str(request)
             if "releases/latest" in url:
-                return FakeResponse(_release("v0.21.0", assets=assets))
+                return FakeResponse(_release("v0.22.0", assets=assets))
             return FakeResponse(b"")
 
         with mock.patch("sys.platform", "darwin"):
@@ -629,7 +629,7 @@ class TestMacDmgUpdate(unittest.TestCase):
         # A stray .new.dmg on Linux must not break the executable flow.
         script = os.path.join(self.tmp.name, "new-belay")
         with open(script, "w", encoding="utf-8") as f:
-            f.write('#!/bin/sh\necho "Belay 0.21.0"\n')
+            f.write('#!/bin/sh\necho "Belay 0.22.0"\n')
         os.chmod(script, 0o755)
         updater.stage_update(script, self.install)
         with open(self.install + ".new.dmg", "wb") as f:
@@ -639,7 +639,7 @@ class TestMacDmgUpdate(unittest.TestCase):
         ):
             result = updater.apply_staged_update(self.install)
         self.assertEqual(result, "updated")
-        self.assertIn(b"Belay 0.21.0", self._installed_version())
+        self.assertIn(b"Belay 0.22.0", self._installed_version())
         self.assertTrue(os.path.exists(self.install + ".new.dmg"))
         self.assertEqual(self.hdiutil_calls, [])
 

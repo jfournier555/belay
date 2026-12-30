@@ -1,4 +1,4 @@
-"""Renewal calendar (v0.20.11 Phase B).
+"""Renewal calendar (v0.21.0 Phase B).
 
 Pure calendar math over renewal rows, harness-computed. Dates are
 calendar dates, not instants: a renewal dated 2027-02-15 is on

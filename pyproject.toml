@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "belay"
-version = "0.20.10"
+version = "0.21.0"
 description = "A local-first, approval-first sales co-pilot for post-sales teams: 29 agents draft renewals, risk briefs, and QBRs with sources; nothing sends without approval."
 readme = "README.md"
 license = { text = "MIT" }

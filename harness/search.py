@@ -1,4 +1,4 @@
-"""Search across drafts and memory (v0.20.11 Phase B).
+"""Search across drafts and memory (v0.21.0 Phase B).
 
 Live-store search, deliberately: every query reads the approval
 queue and the memory store as they are right now. There is no

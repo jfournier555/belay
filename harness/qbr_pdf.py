@@ -1,4 +1,4 @@
-"""PDF QBR export (v0.20.11 Phase B).
+"""PDF QBR export (v0.21.0 Phase B).
 
 One-click branded PDF from an approved qbr-builder draft. The
 approval gate is the state machine, enforced here, not in the UI:

@@ -1,4 +1,4 @@
-"""Tests for v0.20.11 Phase C.
+"""Tests for v0.21.0 Phase C.
 
 Hybrid search (BM25 baseline, embedding fusion, degrade),
 LLM judge (locked rubric, stub-safe, report only), health

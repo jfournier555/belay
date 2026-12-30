@@ -847,7 +847,7 @@ class TestCallRecapRuns(unittest.TestCase):
         self.assertIn("No calls or recordings found", draft.text)
         self.assertIn("No commitments found in this call's material.", draft.text)
         # No call tools registered: the required-inputs contract
-        # (v0.20.11) asks for the call records instead of passing.
+        # (v0.21.0) asks for the call records instead of passing.
         self.assertEqual(
             [u["label"] for u in draft.unknowns], ["Call records"]
         )

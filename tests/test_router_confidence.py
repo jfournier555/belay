@@ -164,7 +164,7 @@ if __name__ == "__main__":
 
 
 class TestKeywordOwnership(unittest.TestCase):
-    """v0.20.11 Phase A: contested phrases have one owner each."""
+    """v0.21.0 Phase A: contested phrases have one owner each."""
 
     def route(self, text):
         return Router(ask_preset="balanced").route({"text": text})

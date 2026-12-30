@@ -1,4 +1,4 @@
-"""Tests for the eval harness lite (v0.20.10, widened v0.20.11).
+"""Tests for the eval harness lite (v0.20.10, widened v0.21.0).
 
 Golden cases for every agent: three scenarios each for the five
 core agents, one missing-input scenario for each of the other

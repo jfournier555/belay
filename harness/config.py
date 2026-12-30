@@ -146,14 +146,14 @@ Environment variables:
                              accepted as an alias.
     BELAY_NOTIFICATIONS_FILE
                              Path to the risk-notification JSON file
-                             (v0.20.11 Phase B). Default:
+                             (v0.21.0 Phase B). Default:
                              notifications.json with the other stores.
     BELAY_ALERTS_FILE        Path to the engagement-alert feed
                              config JSON file (per-account Google
                              Alerts / Talkwalker / RSS URLs, no
                              keys). Default: alerts.json.
     BELAY_EMBED_MODEL       Local embedding model for hybrid search
-                             (v0.20.11 Phase C), served by the Ollama
+                             (v0.21.0 Phase C), served by the Ollama
                              endpoint. Unset means hybrid search
                              degrades to BM25 and says so. No paid
                              API is required or used by default.
@@ -338,7 +338,7 @@ class Config:
     escalations_file: str = "escalations.json"
     sweep_file: str = "sweep.json"
     audit_file: str = "audit.jsonl"
-    # Risk notifications + engagement alerts (v0.20.11 Phase B).
+    # Risk notifications + engagement alerts (v0.21.0 Phase B).
     notifications_file: str = "notifications.json"
     alerts_file: str = "alerts.json"
     token_budget_per_job: int = 8000

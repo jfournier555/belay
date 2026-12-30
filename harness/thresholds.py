@@ -1,4 +1,4 @@
-"""Dynamic approval thresholds (v0.20.11 Phase C).
+"""Dynamic approval thresholds (v0.21.0 Phase C).
 
 Review strictness scales with what is at stake: deal size,
 risk signals in the draft, write plans, and proof health.

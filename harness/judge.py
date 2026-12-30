@@ -1,4 +1,4 @@
-"""LLM judge (v0.20.11 Phase C): fixed-rubric draft scoring.
+"""LLM judge (v0.21.0 Phase C): fixed-rubric draft scoring.
 
 Report only. The judge never gates a ship, never approves or
 rejects a draft, and never feeds the approval queue: a human

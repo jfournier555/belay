@@ -151,7 +151,7 @@ _PRIOR_DIGEST_AGENTS = ("risk-watcher", "customer-health-review")
 
 def _prior_risk_health(job):
     """Latest risk-watcher and customer-health-review draft per
-    account from the approval queue the job names (v0.20.11).
+    account from the approval queue the job names (v0.21.0).
 
     Returns {account: {"risk": severity, "band": band,
     "agents": [...]}}. The digest composes from these instead of

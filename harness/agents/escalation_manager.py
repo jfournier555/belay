@@ -263,7 +263,7 @@ class EscalationManagerAgent(Agent):
         "exec update",
         "customer comms",
     ]
-    # Parity with the core agents (v0.20.11): the plan branch is
+    # Parity with the core agents (v0.21.0): the plan branch is
     # checked on situation, people, ask, exec update, customer
     # comms, and fallback, not just account and severity. The
     # status and clean branches filter this to the items that

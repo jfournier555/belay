@@ -1,5 +1,5 @@
 """Tests for the per-agent required-sources contract (v0.20.10,
-all 28 agents since v0.20.11 Phase A).
+all 28 agents since v0.21.0 Phase A).
 
 Every agent declares the inputs it requires. Gap detection is
 deterministic set membership over gathered sources: a missing

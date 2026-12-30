@@ -1,4 +1,4 @@
-"""Tests for v0.20.11 Phase B capability.
+"""Tests for v0.21.0 Phase B capability.
 
 Search (live stores), renewal calendar (date edges), QBR PDF
 (approval gate + audit), risk notifications and engagement alerts
